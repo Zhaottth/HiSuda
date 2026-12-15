@@ -135,33 +135,6 @@ func (q *SteeringQueue) Enqueue(inputID, text string) (QueuedInput, bool, error)
 	return item, false, nil
 }
 
-func (q *SteeringQueue) acceptDirect(inputID, text string) (QueuedInput, error) {
-	if err := validateInputText(text); err != nil {
-		return QueuedInput{}, err
-	}
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if inputID != "" {
-		if prev, ok := q.seen[inputID]; ok {
-			if prev.Text != text {
-				return QueuedInput{}, &ModelError{"input_id_conflict"}
-			}
-			return prev, nil
-		}
-	}
-	if len(q.receivedOrder) >= maxTurns {
-		return QueuedInput{}, &ModelError{"turn_limit_exceeded"}
-	}
-	if inputID == "" {
-		inputID = newID() + "/input"
-	}
-	q.nextSeq++
-	item := QueuedInput{ID: inputID, Seq: q.nextSeq, Text: text}
-	q.seen[item.ID] = item
-	q.receivedOrder = append(q.receivedOrder, item)
-	return item, nil
-}
-
 func (q *SteeringQueue) drain() []QueuedInput {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -451,18 +424,16 @@ func (a *AgentState) RunAgent(ctx context.Context, text string, data TurnContext
 	if reason := reasonFromContext(ctx); reason != TerminationNone {
 		return nil, terminationErr(reason, nil)
 	}
-	// Validate and accept the new input before mutating history; then drain
-	// any earlier queued steering inputs first to preserve monotonic sequence order.
 	req, err := NewDevRequest(text)
 	if err != nil {
 		return nil, err
 	}
-	accepted, err := a.steering.acceptDirect(req.spec.InputIDs[0], text)
-	if err != nil {
+	// Admit the direct input in the same order as concurrent steering.
+	// No request is active yet, so there is no stream to interrupt.
+	if _, _, err := a.steering.Enqueue(req.spec.InputIDs[0], text); err != nil {
 		return nil, err
 	}
 	a.drainSteering()
-	a.appendInput(accepted)
 	scope := NewCancellationScope(ctx, req.spec.Deadline)
 	defer scope.Close()
 	deadline, _ := scope.Deadline()

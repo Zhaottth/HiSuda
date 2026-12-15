@@ -230,3 +230,9 @@ try {
 21:35:27 首败。已组装完整调用的流在返回时收到撤权，原实现把终态改成 canceled，随后协议检查返回 `invalid_response`，历史仅有输入。临时用例 `stream_seal_cannot_mask_revocation` 退出 1。改 `internal/runtime/agent.go` 保留适配器的终态，由已有循环在交付与派发时核对取消。补 `internal/runtime/t05_01_test.go`。撤权返回 `revoked`，调用与未执行结果配对一次，不再发下一请求。
 
 21:37:27–43，`go test -v -count=1 -run '^(TestT0501|TestCancelContracts|TestToolCancelUnknown|TestT0501ToolInFlightCancelAndUnknown|TestToolLoop)$' ./...` 和 `go test -race -count=3 -run '^(TestCancelContracts|TestT0501ToolInFlightCancelAndUnknown|TestToolCancelUnknown|TestToolLoop)$' ./internal/runtime` 均退出 0。离线 pass，包括未确认停止为 Unknown、超时、取消和撤权。TestT0501 的实调部分 not_run。
+
+### T05.02 插话与受理顺序
+
+基线 `24aec07`。21:35:27 复现流已完成时插话使历史只剩一条、报 `invalid_response`，与 T05.01 同因。21:36:11–21，六条插话并发进入时还复现直接输入先受理却晚写入历史，首条序号为 2。两次临时用例均退出 1。前者由 T05.01 的终态修复覆盖。后者在 `internal/runtime/agent.go` 复用原有输入队列，使主输入和插话按受理顺序一起取出，删除重复的直接受理分支。在同目录 `t05_02_test.go` 断言正常答复保留、插话只处理一次、输入序号连续且无遗漏。
+
+21:38:35–51，`go test -v -count=1 -run '^(TestT0502|TestT0502InFlightToolProtectedAndRevokeImmediate|TestSteeringContracts|TestAgentBoundaries|TestCancelContracts)$' ./...` 与 `go test -race -count=300 -failfast -run '^TestSteeringContracts$/^(stream_seal|direct_and_concurrent)' ./internal/runtime` 均退出 0。离线 pass，包括半截与空稿、重复投递、工具在途保护和撤权。TestT0502 的实调部分 not_run。

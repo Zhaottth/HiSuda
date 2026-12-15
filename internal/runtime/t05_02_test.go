@@ -122,6 +122,71 @@ func (m *steerModel) Complete(ctx context.Context, req *runtime.ModelRequest) (r
 }
 
 func checkSteeringContracts(t *testing.T) {
+	t.Run("stream_seal_preserves_answer_and_adopts_steer", func(t *testing.T) {
+		m := &steerModel{}
+		a := runtime.NewAgent(m)
+		m.stream = func(n int, ctx context.Context, s runtime.ModelSpec, emit func(runtime.ModelDelta) error) (runtime.ModelEnd, error) {
+			text := "second"
+			if n == 1 {
+				text = "first"
+			}
+			end := runtime.ModelEnd{ModelReply: runtime.ModelReply{RequestID: s.RequestID, FinishReason: "stop", Text: text}, State: "completed"}
+			if err := emit(runtime.ModelDelta{ItemID: s.RequestID, Text: text}); err != nil {
+				t.Fatal(err)
+			}
+			if n == 1 {
+				// The adapter has sealed the result, but RunAgent has not received it yet.
+				if _, dup, err := a.Steer("late", "more"); err != nil || dup {
+					t.Fatalf("steering failed: dup=%v err=%v", dup, err)
+				}
+			}
+			return end, nil
+		}
+		ends, err := a.RunAgent(t.Context(), "initial", runtime.TurnContext{}, func(runtime.ModelDelta) error { return nil })
+		h := a.History()
+		if err != nil || len(ends) != 2 || ends[0].State != "completed" || ends[0].Termination != runtime.TerminationNone ||
+			len(h) != 4 || h[1].Interrupted || h[1].Message.Content != "first" || h[2].InputID != "late" ||
+			h[3].Message.Content != "second" || a.Watermarks().ProcessedSeq != 2 {
+			t.Fatalf("stream seal: ends=%d history=%d err=%v", len(ends), len(h), err)
+		}
+	})
+
+	t.Run("direct_and_concurrent_steering_keep_acceptance_order", func(t *testing.T) {
+		m := &recordModel{}
+		a := runtime.NewAgent(m)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for _, id := range []string{"a", "b", "c", "d", "e", "f"} {
+			wg.Go(func() {
+				<-start
+				if _, dup, err := a.Steer(id, "update"); err != nil || dup {
+					t.Errorf("steer %s: dup=%v err=%v", id, dup, err)
+				}
+			})
+		}
+		close(start)
+		_, err := a.RunAgent(t.Context(), "initial", runtime.TurnContext{}, nil)
+		wg.Wait()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.RunAgent(t.Context(), "final", runtime.TurnContext{}, nil); err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, entry := range a.History() {
+			if entry.InputID != "" {
+				count++
+				if entry.InputSeq != count {
+					t.Fatalf("input %d has sequence %d", count, entry.InputSeq)
+				}
+			}
+		}
+		if count != 8 || a.Watermarks().ProcessedSeq != 8 {
+			t.Fatalf("inputs=%d processed=%d", count, a.Watermarks().ProcessedSeq)
+		}
+	})
+
 	t.Run("plain_text_immediate_interrupt_and_reanswer", func(t *testing.T) {
 		var afterInterrupt atomic.Int32
 		var steered atomic.Bool
