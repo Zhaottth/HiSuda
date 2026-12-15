@@ -181,3 +181,12 @@ try {
   - `live_user_cancel`：本地 `f43a7f8dc8d746a667af4bc6f5fcf7b4` / 供应商 `req_6da41cb9581a4e92a98ef84425037125`（`chatcmpl-EvMbuhUAreoCKIViS8VhkjcIxppaE`，`gpt-6.3-astra`），收到 2 片真实增量后由用户取消，耗时 4.064 秒，终态 `state=canceled termination=user_canceled usage=unknown`，取消后 0 新增增量、0 后续请求，历史仅留已接纳用户输入。
   - `live_timeout`：本地 `10c10464c1962baf3ad0f9f288a47328`（900 ms 期限，未到供应商首响即超时，无供应商 ID），耗时 0.901 秒，终态 `state=canceled termination=timeout usage=unknown`，与 `user_canceled` 可明确区分，0 后续请求。
 - 以上 2 次实测均在流结束前中止，供应商未回传终帧用量，用量保留 `unknown`、实扣费用未核账（账单以供应商实际计费为准）。同期 `go vet ./...`、`go test -race -v -count=1 ./...` 退出 0。未验证跨进程取消、真实外部写工具核查及 F06 完整产品控制路径。回退用 `git revert <T05.01提交>`；下一项 `T05.02` 前置已满足。
+
+### T05.02 在安全点处理插话 · pass
+
+- 已核验前置 `T05.01〔all〕`（`2ef6585`）。仅修改 `internal/runtime/agent.go` 与本说明，新增 `internal/runtime/{t05_02_test,t05_02_internal_test}.go`。进程内实现 `SteeringQueue`、`QueuedInput`、`InputWatermarks`（分离已接收/已投影/已处理水位，不以高序号跳过未处理空洞）及 `TerminationSteered`。
+- 规则落实 §6.9.1 / §6.9.2：同会话有效非重复插话可立即中止纯文本流并重答，已输出半截在历史与回执中显式标记 `Interrupted=true` / `state=interrupted`（空稿不留气泡，不进入下一轮已完成回复）；同键重复投递幂等去重且不打断当前流，同键异内容报 `input_id_conflict`。普通插话绝不强杀在途工具，工具完成后于安全边界采纳新输入并清除旧 continuation；尚未派发的工具调用在派发前边界记为 `KnownFailure(skipped, Executed:false)` 并合法配对后再由模型重评估；正常终态先完成时不回滚，新插话按序采纳一次；显式撤权（`Revoke()`）绕过安全点立即中止在途工具。
+- 2026-12-15 21:16:03–21:16:09 +08:00，`HISUDA_LIVE=T05.02`，`go test -v -count=1 -run '^TestT0502$' ./...` 退出 0，6 项离线合同子测试与真实 OpenAI `live_plain_text_steer` 全部通过（耗时 6.06 秒）：
+  - 请求 1（中止旧流）：本地 `918e29d06c131f8df7205b598dd4097f` / 供应商 `req_959aef2bf90c4ce58128b1879b923543`（`chatcmpl-EvMgo2NGzF53GJFhw21plpBufG6Wy`），收到 2 片增量后由插话立即中断，`state=interrupted termination=steered usage=unknown`，插话后 0 泄漏增量。
+  - 请求 2（采纳插话重答）：本地 `2107b1989c699452c42b545d179ff21f` / 供应商 `req_bb6d4c0e08b6429e86268b596b8fe6eb`（`chatcmpl-EvMgr1Jukx6gU6HF4K076kH0JpC18`），`state=completed finish=stop`，45 片、19 次读取，准确输出 15 次 `PINEAPPLE`，用量 `130 入 / 48 出`（`cached_tokens=0`），按 Astra 短文本单价估算约 0.002960 美元（请求 1 中止用量 `unknown`，实际以供应商账单为准）。历史含原问、中断半截、插话与最终答复，水位 `received=2/projected=2/processed=2/pending=0`。
+- 审查修复了无效输入时提前 drain 队列及未输出首片时碎片计数偏差两处边界。`go vet ./...` 与 `go test -race -count=1 ./...` 退出 0。未验证后台子代理保护（T11）、PG 交接/重启（T06–T07）及公开分帧发布联测（T09.02–03）。回退用 `git revert <T05.02提交>`；下一项 `T05.03` 前置已满足。
