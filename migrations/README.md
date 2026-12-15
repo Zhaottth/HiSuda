@@ -9,3 +9,5 @@
 `bash tests/pg.sh` 在空闲端口 57362 建临时库运行迁移、重复、并发及低权检查，退出清理。`bash tests/pg.sh rollback` 专验缺权限。请在 Linux 非 root 使用 PG18、匹配 libpq、Go 1.27.5，GOTOOLCHAIN=local GOPROXY=off。首次按 go.sum 缓存依赖后离线运行。
 
 00003_leases 在基线已有执行表上补根计数、短领取、准入、围栏、续期与释放。撤销旧连接写者。旧创建数非零时阻止自动推断。history 模式用 692d626 构建 v2 并经原低权路径写入含工具的历史，升级后逐序核对摘要。所有增量沿用迁移互斥、LF 制品及目录指纹。
+
+00004_effects 仅在旧数字请求无待映射值时迁至 UUID。固定 executor 和不可变意图，派发及回执与相应历史原子提交，过期先进入 unknown。没有已证实的上游幂等或查询能力时拒绝重派。

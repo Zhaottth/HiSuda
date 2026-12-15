@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"slices"
+	"strings"
 )
 
 func optional(s string) any {
@@ -118,4 +121,109 @@ func (a *AgentState) recoverInput(ctx context.Context) error {
 	}
 	a.needsResume = true
 	return nil
+}
+
+type attempt struct {
+	op              string
+	rev, generation int64
+}
+
+func (s *historyStore) prepare(ctx context.Context, id, call string, args map[string]any) (attempt, error) {
+	var x attempt
+	if s == nil {
+		return x, nil
+	}
+	kind := "model"
+	if call != "" {
+		kind = "tool"
+	}
+	x.op = kind + "/" + id + "/" + call
+	args["schema_version"] = 1
+	if err := s.pool.QueryRow(ctx, "select run.prepare_effect($1,$2,$3,$4,$5,$6,$7)", s.run, s.worker, s.generation, x.op, id, optional(call), args).Scan(&x.rev); err != nil {
+		return x, dbFailure("prepare", err)
+	}
+	return x, nil
+}
+
+// Journal dispatch with request adoption, and completion with the protocol
+// fact. A failed commit never grants permission to send or to send again.
+func (s *historyStore) transition(ctx context.Context, x *attempt, state string, proof map[string]any, f *fact) error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failed {
+		return errors.New("history_reload_required")
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return dbFailure("effect", err)
+	}
+	defer tx.Rollback(context.Background())
+	if state == "dispatching" {
+		err = tx.QueryRow(ctx, "select run.dispatch_effect($1,$2,$3,$4,$5)", s.run, s.worker, s.generation, x.op, x.rev).Scan(&x.generation)
+	} else {
+		proof["schema_version"] = 1
+		_, err = tx.Exec(ctx, "select run.observe_effect($1,$2,$3,$4,$5,$6,$7,$8)", s.run, s.worker, s.generation, x.op, x.generation, x.rev+1, state, proof)
+	}
+	if err != nil {
+		return dbFailure("effect", err)
+	}
+	head := s.revision
+	if f != nil {
+		if err = tx.QueryRow(ctx, "select run.append_history($1,$2,$3,$4,$5,$6)", s.run, s.worker, s.generation, head, f.key(), f).Scan(&head); err != nil {
+			return dbFailure("effect_fact", err)
+		}
+	}
+	if err = tx.Commit(ctx); err != nil {
+		s.failed = true
+		return dbFailure("effect_commit", err)
+	}
+	s.revision = head
+	return nil
+}
+func (s *historyStore) receipt(x *attempt, state string, proof map[string]any, f *fact) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	return s.transition(ctx, x, state, proof, f)
+}
+func (s *historyStore) startModel(ctx context.Context, req *ModelRequest) (attempt, error) {
+	var x attempt
+	if s == nil {
+		return x, nil
+	}
+	spec := req.spec
+	spec.RunID = ""
+	var data []byte
+	err := s.pool.QueryRow(ctx, "select run.prepared_model($1,$2,$3)", s.run, s.worker, s.generation).Scan(&data)
+	if err != nil {
+		return x, dbFailure("original_effect", err)
+	}
+	if data != nil {
+		var prev ModelSpec
+		if json.Unmarshal(data, &prev) != nil || prev.RootID != spec.RootID || prev.ModelConfigVersion != spec.ModelConfigVersion || prev.ModelRef != spec.ModelRef ||
+			!slices.Equal(prev.InputIDs, spec.InputIDs) || !slices.Equal(prev.ToolSpecs, spec.ToolSpecs) || !prev.Deadline.After(time.Now()) || len(prev.Messages) != len(spec.Messages) {
+			return x, errors.New("stale_prepared_model")
+		}
+		for i, m := range prev.Messages {
+			cur := spec.Messages[i]
+			if i == len(spec.Messages)-1 {
+				m.Content, _, _ = strings.Cut(m.Content, tailMarker)
+				cur.Content, _, _ = strings.Cut(cur.Content, tailMarker)
+			}
+			if m != cur {
+				return x, errors.New("prepared_context_changed")
+			}
+		}
+		spec = prev
+		req.spec = prev
+		req.spec.RunID = s.run
+	}
+	x, err = s.prepare(ctx, spec.RequestID, "", map[string]any{"spec": spec})
+	if err != nil {
+		return x, err
+	}
+	err = s.transition(ctx, &x, "dispatching", nil, &fact{Kind: "control", Request: spec.RequestID, State: "request_started", Inputs: spec.InputIDs})
+	return x, err
 }

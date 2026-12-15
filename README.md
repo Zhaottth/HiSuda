@@ -314,3 +314,9 @@ Windows amd64 与 WSL linux/amd64 最终均执行 `go mod verify`、`go build -m
 ### T07.01 · pass
 
 开工用 bash tests/pg.sh go test -v -count=1 -run '^TestT0603$' ./... 复验通过。schema 3，替换临时连接锁，独立短事务领取，按 §21.9 在同一准入事务取得 Bot 和 Session、生成 Run、记录输入及确认 Event，续租不改变历史头。修复 SQL 名称歧义、旧测试对连接失效的假设，历史升级回归显式开启原生乘法权限。WSL 同命令 TestT0701 及 history 模式加 -race，upgrade 模式 -race 的 TestT060[23]，Windows go test ./... 均退出 0。旧持有者拒写、双进程单写、未完成输入续接、丢失领取恢复、v2 历史不变、漂移及未知版本拒绝。无模型外发，子代理未验。下一项 T07.02。
+
+### T07.02 · 开发域模型及原生工具
+
+基线 cafc102，schema 4。以实际请求和调用 ID 建立稳定键，先提交意图，登记代次与采用历史后发出，回执与对应历史同事务。WSL 用上一节命令 TestT0702，普通及 -race 退出 0。受控传输样本与真库、原生乘法验证准备后重开、派发事务失败回滚、回执丢失、过期接管、终态重读、旧代次不得覆盖和同键异参拒绝。T0602、03 回归通过。仅支持同步开发适配器。未知不重发，异步供应商协议、账务与正式产品授权未验。
+
+真实验证使用 bash tests/pg.sh live T07.02 go test -v -count=1 -run '^TestT0702$' ./...，子进程从安全管道接收密钥，退出 0。gpt-6.3-astra，8f522a89cc3f96e3aa7d21ab79ab0367 / req_2be586c45bc34d3dafeda10791e763aa，3.588 秒，96 入 4 出，按[标准价](https://developers.openai.com/api/docs/models/gpt-6.3-astra)估算 0.000928 美元，实扣未知。清除凭据后重放一次，25.75 ms，单一回执。后续放行已记录中断的插话新请求，重跑故障用例，未重复付费。下一项 T07.03。

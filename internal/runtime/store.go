@@ -164,6 +164,10 @@ func openAgent(ctx context.Context, d *Database, model ModelInterface) (*AgentSt
 		s.close()
 		return nil, dbFailure("open_main", e)
 	}
+	if _, e = p.Exec(ctx, "select run.reconcile()"); e != nil {
+		s.close()
+		return nil, dbFailure("reconcile", e)
+	}
 	if e = s.load(ctx, a); e != nil {
 		s.close()
 		return nil, e

@@ -105,7 +105,15 @@ fi
 # No pending input must never trigger an empty model request.
 if "$dir/hisuda" chat --config deploy/dev.toml --resume </dev/null 2>"$dir/nothing"; then exit 1; fi
 grep -qx nothing_pending "$dir/nothing"
-if (($#)); then "$@"; fi
+if [[ ${1:-} == live ]]; then
+  [[ $2 =~ ^T07\.0[234]$ ]]
+  # Only the selected test process receives the credential via the parent pipe.
+  (IFS= read -r key
+   export HISUDA_OPENAI_TEST_KEY=${key%$(printf "\\r")} HISUDA_LIVE="$2"
+   unset key
+   shift 2
+   exec "$@")
+elif (($#)); then "$@"; fi
 owner -c 'alter table app.bots add column unexpected int'
 if migrate "$dir/hisuda" 2>"$dir/drift"; then exit 1; fi
 grep -q schema_drift "$dir/drift"

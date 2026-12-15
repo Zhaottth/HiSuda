@@ -527,7 +527,8 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 					return reqScope.Err()
 				}
 			}
-			if err := a.store.record(fact{Kind: "control", Request: req.spec.RequestID, State: "request_started", Inputs: req.spec.InputIDs}); err != nil {
+			modelAttempt, err := a.store.startModel(reqScope.Context(), req)
+			if err != nil {
 				a.steering.clearPlainInterrupt()
 				reqScope.Close()
 				return receipts, err
@@ -537,13 +538,19 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 			a.steering.clearPlainInterrupt()
 			steeredInterrupt := reqScope.Reason() == TerminationSteered && scope.Reason() == TerminationNone
 			reqScope.Close()
+			proof := map[string]any{"provider": end.ProviderRequestID, "request": req.spec.RequestID, "usage": end.Usage, "finish": end.FinishReason, "state": end.State}
+			if err != nil && !steeredInterrupt {
+				if e := a.store.receipt(&modelAttempt, "unknown", proof, nil); e != nil {
+					return receipts, e
+				}
+			}
 			continuation = end.Call.Continuation
 			end.Call.Continuation = ""
 			if err != nil {
 				if steeredInterrupt {
 					end.State = "interrupted"
 					end.Termination = TerminationSteered
-					if e := a.store.record(fact{Kind: "model_response", Request: req.spec.RequestID, State: "interrupted", Message: &Message{Role: "assistant", Content: partial.String()}}); e != nil {
+					if e := a.store.receipt(&modelAttempt, "unknown", proof, &fact{Kind: "model_response", Request: req.spec.RequestID, State: "interrupted", Message: &Message{Role: "assistant", Content: partial.String()}}); e != nil {
 						return receipts, e
 					}
 					if partial.Len() > 0 {
@@ -584,7 +591,7 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 				// Normal terminal reply already completed before steering could
 				// abort it: never roll back; adopt any newly arrived steering next.
 				receipts = append(receipts, end)
-				if e := a.store.record(fact{Kind: "model_response", Request: end.RequestID, State: "completed", Message: &Message{Role: "assistant", Content: end.Text}}); e != nil {
+				if e := a.store.receipt(&modelAttempt, "succeeded", proof, &fact{Kind: "model_response", Request: end.RequestID, State: "completed", Message: &Message{Role: "assistant", Content: end.Text}}); e != nil {
 					return receipts, e
 				}
 				a.appendEntry(Entry{RequestID: end.RequestID, Message: Message{Role: "assistant", Content: end.Text}})
@@ -608,7 +615,7 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 			if toolsUsed >= toolBudget {
 				return receipts, &ModelError{"tool_limit_exceeded"}
 			}
-			if e := a.store.record(fact{Kind: "tool_call", Request: end.RequestID, Call: end.Call.ID, Message: &Message{Role: "assistant", Call: end.Call}}); e != nil {
+			if e := a.store.receipt(&modelAttempt, "succeeded", proof, &fact{Kind: "tool_call", Request: end.RequestID, Call: end.Call.ID, Message: &Message{Role: "assistant", Call: end.Call}}); e != nil {
 				return receipts, e
 			}
 			// Pre-dispatch safe point: if steering arrived before the tool was
@@ -616,6 +623,17 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 			// the model re-evaluate under the updated constraints (§6.9.1/§6.9.2).
 			skip := scope.Reason() == TerminationNone && a.steering.Pending() > 0
 			result := ToolOutcome{Status: "KnownFailure", Code: "skipped"}
+			var toolAttempt attempt
+			if !skip && a.store != nil {
+				var e error
+				toolAttempt, e = a.store.prepare(scope.Context(), end.RequestID, end.Call.ID, map[string]any{"call": end.Call, "name": end.Call.Name, "version": pinned.Version})
+				if e != nil {
+					return receipts, e
+				}
+				if e = a.store.transition(scope.Context(), &toolAttempt, "dispatching", nil, nil); e != nil {
+					return receipts, e
+				}
+			}
 			if !skip {
 				// Ordinary steering cannot interrupt an already dispatched tool.
 				result = a.executeTool(scope.Context(), runID, end.RequestID, pinned, end.Call)
@@ -625,7 +643,21 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 				return receipts, encodeErr
 			}
 			reply := Message{Role: "tool", ToolCallID: end.Call.ID, Content: string(body)}
-			if e := a.store.record(fact{Kind: "tool_result", Request: end.RequestID, Call: end.Call.ID, Message: &reply}); e != nil {
+			rf := fact{Kind: "tool_result", Request: end.RequestID, Call: end.Call.ID, Message: &reply}
+			var e error
+			if skip {
+				e = a.store.record(rf)
+			} else {
+				state := "failed"
+				switch result.Status {
+				case "Completed":
+					state = "succeeded"
+				case "Unknown", "Pending", "NeedsInput":
+					state = "unknown"
+				}
+				e = a.store.receipt(&toolAttempt, state, map[string]any{"result": result}, &rf)
+			}
+			if e != nil {
 				return receipts, e
 			}
 			a.appendEntry(Entry{RequestID: end.RequestID, Message: Message{Role: "assistant", Call: end.Call}}, Entry{RequestID: end.RequestID, Message: reply})
