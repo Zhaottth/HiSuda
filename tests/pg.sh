@@ -50,11 +50,16 @@ if [[ ${1:-} == rollback ]]; then
   echo "DDL rejected, no schema or applied version"
   exit 0
 fi
-if [[ ${1:-} == previous ]]; then
-  mkdir "$dir/v8"
-  git archive 6b48f46 | tar -C "$dir/v8" -xf -
-  (cd "$dir/v8" && go build -mod=readonly -o "$dir/previous" ./cmd/hisuda)
-  [[ $(cd "$dir/v8" && migrate "$dir/previous") == 'hisuda_test applied=8' ]]
+if [[ ${1:-} =~ ^(previous|billing|identity)$ ]]; then
+  case $1 in
+    previous) ref=6b48f46; version=8 ;;
+    billing) ref=cafc343; version=9 ;;
+    identity) ref=5b3c050; version=10 ;;
+  esac
+  mkdir "$dir/base"
+  git archive "$ref" | tar -C "$dir/base" -xf -
+  (cd "$dir/base" && go build -mod=readonly -o "$dir/previous" ./cmd/hisuda)
+  [[ $(cd "$dir/base" && migrate "$dir/previous") == "hisuda_test applied=$version" ]]
   shift
 elif [[ ${1:-} == history ]]; then
   mkdir "$dir/v2"

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/Zhaottth/HiSuda/internal/runtime"
@@ -13,17 +14,29 @@ import (
 )
 
 type customers struct {
-	db        *pgxpool.Pool
-	passwords chan struct{}
+	control, worker *pgxpool.Pool
+	dir             *os.Root
+	policy          runtime.Dispatch
+	wake            chan struct{}
+	db              *pgxpool.Pool
+	passwords       chan struct{}
 }
 
-func openCustomers(ctx context.Context, d *runtime.Database) (*customers, error) {
+func openCustomers(ctx context.Context, d *runtime.Database, p runtime.Dispatch) (*customers, error) {
 	if os.Getenv(runtime.DevKey) != "" || os.Getenv("HISUDA_DEV_TOKEN") != "" || os.Getenv("HISUDA_MIGRATION_PASSWORD") != "" || os.Getenv("HISUDA_RUNTIME_PASSWORD") != "" || d.DevBot != "" {
 		return nil, errors.New("mixed_credentials")
 	}
 	cfg, err := d.Connection("hisuda_api")
 	if err != nil {
 		return nil, err
+	}
+	path := os.Getenv("HISUDA_PROBE_DIR")
+	if path != "" {
+		// Keep a normal customer connection available even if both background loops are waiting on SQL.
+		if cfg.MaxConns < 2 {
+			return nil, errors.New("probe_requires_two_app_connections")
+		}
+		cfg.MaxConns--
 	}
 	db, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
@@ -34,7 +47,31 @@ func openCustomers(ctx context.Context, d *runtime.Database) (*customers, error)
 		db.Close()
 		return nil, errors.New("customer_database_unavailable")
 	}
-	return &customers{db, make(chan struct{}, 2)}, nil
+	// The total deployment limit includes one dedicated control connection.
+	cfg = cfg.Copy()
+	cfg.MaxConns = 1
+	control, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		db.Close()
+		return nil, errors.New("control_pool")
+	}
+	c := &customers{db: db, control: control, passwords: make(chan struct{}, 2), policy: p, wake: make(chan struct{}, 1)}
+	if path != "" {
+		c.worker, err = pgxpool.NewWithConfig(ctx, cfg.Copy())
+		if err != nil {
+			control.Close()
+			db.Close()
+			return nil, errors.New("product_pool")
+		}
+		c.dir, err = probeRoot(path)
+		if err != nil {
+			c.worker.Close()
+			control.Close()
+			db.Close()
+			return nil, err
+		}
+	}
+	return c, nil
 }
 
 func failure(w http.ResponseWriter, err error) {
@@ -109,13 +146,24 @@ func (c *customers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reject(w, 422, "invalid_version")
 			return
 		}
-		if _, err := c.db.Exec(ctx, "select app.logout($1)", token); err != nil {
+		if _, err := c.control.Exec(ctx, "select app.logout($1)", token); err != nil {
 			failure(w, err)
 			return
 		}
 		http.SetCookie(w, cookie("", -1))
 		reply(w, 200, map[string]any{"version": 1, "revoked": true})
 		return
+	}
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
+	if (len(parts) == 3 || len(parts) == 4) && parts[0] == "api" && uuid.MatchString(parts[2]) {
+		if parts[1] == "bots" && (len(parts) == 3 && r.Method == "PATCH" || len(parts) == 4 && parts[3] == "probe" && r.Method == "POST") {
+			c.command(w, r, token, parts)
+			return
+		}
+		if parts[1] == "operations" && (len(parts) == 3 && r.Method == "GET" || len(parts) == 4 && parts[3] == "cancel" && r.Method == "POST") {
+			c.operation(w, r, token, parts)
+			return
+		}
 	}
 	c.bots(w, r, token)
 }

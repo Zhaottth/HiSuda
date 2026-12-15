@@ -193,11 +193,11 @@ func (d *developer) invoke(w http.ResponseWriter, r *http.Request) {
 func Serve(ctx context.Context, cfg runtime.DevConfig, model runtime.ModelInterface, log io.Writer) error {
 	var handler http.Handler
 	if cfg.Database != nil {
-		c, err := openCustomers(ctx, cfg.Database)
+		c, err := openCustomers(ctx, cfg.Database, cfg.Dispatch)
 		if err != nil {
 			return err
 		}
-		defer c.db.Close()
+		defer c.close()
 		handler = c
 	} else {
 		h, err := DevHandler(model, os.Getenv("HISUDA_DEV_TOKEN"))
@@ -223,6 +223,9 @@ func Serve(ctx context.Context, cfg runtime.DevConfig, model runtime.ModelInterf
 		}
 		handler.ServeHTTP(w, r)
 	}), TLSConfig: &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS13}, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 50 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 8192}
+	if c, ok := handler.(*customers); ok {
+		defer c.start(ctx)()
+	}
 	done := make(chan error, 1)
 	go func() { done <- httpd.ServeTLS(ln, "", "") }()
 	if _, err = io.WriteString(log, "listening https://localhost:8000\n"); err != nil {

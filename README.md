@@ -1,6 +1,6 @@
 # hisuda
 
-> **当前交付进度**：`V2-01`（T00.01–T02.01）`pass` · `V2-02`（T03.01–T04.02）`pass` · `V2-03`（T05.01–T05.03）`pass` · [V2-04](#v2-04-数据库与持久历史)（T06.01–03）`pass` · [V2-05](#v2-05-租约调度与恢复)（T07.01–04）开发域 `pass` · **下一批次 V2-06**（T08.01 → T08.02 → T08.04 → T08.05）。请勿从零重做已通过批次，详见 [AGENTS.md](AGENTS.md) 与下方各批记录。
+> **当前交付进度**：`V2-01`（T00.01–T02.01）`pass` · `V2-02`（T03.01–T04.02）`pass` · `V2-03`（T05.01–T05.03）`pass` · [V2-04](#v2-04-数据库与持久历史)（T06.01–03）`pass` · [V2-05](#v2-05-租约调度与恢复)（T07.01–04）开发域 `pass` · [V2-06](#v2-06-产品入口预算与身份)（T08.01、02、04、05）开发域 `pass` · **下一批次 V2-07**（T09.01 → T09.02 → T09.03 → T09.04）。请勿从零重做已通过批次，详见 [AGENTS.md](AGENTS.md) 与下方各批记录。
 
 仅供本地开发。唯一命令入口是 `cmd/hisuda`。在仓库根目录用 PowerShell 运行，锁定本机 Go 1.27.5，不隐式下载工具链。
 
@@ -420,3 +420,39 @@ WSL go test -race -count=1 -run 'TestT0801|TestDeveloperCapacity|TestFollowUpCon
 测试库运行 hisuda serve --config deploy/dev.toml，使用 API 低权密码和 T08.01 证书，禁止同时注入开发令牌、模型、迁移与 Runtime 凭据。只接受 localhost:8000 TLS，写操作要求同源 Origin、JSON、version=1 和唯一幂等键。GET /health 读通道状态。POST /api/auth/challenges 带 email、channel=password 和 purpose=register 或 login。两分钟内将 challenge、原 email、purpose、password 和 agreement 送 /api/auth/password。注册须明确接受 dev-1。邮箱只作登录名，未核实邮箱所有权。密码独立盐 Argon2id，64 MiB、三轮、并行度一，最多并行两个。Cookie 仅 HTTPS、HttpOnly、SameSite Strict，不带 Domain，半小时失效，无刷新。POST /api/auth/logout 撤销。GET 或 POST /api/bots，创建携 name。凭据表无服务直读，不向客户发放模型或设备权限。接口演示以 tests/live/t08_04_test.go 为准。未接员工、短信、OAuth、BYOK、生产替换或 UI。
 
 WSL bash tests/pg.sh go test -race -v -count=1 -run '^TestT0804$' ./... 和 previous 升级模式退出 0。实际 TLS 子进程 87031、87786，两次登录约 83、89 ms。挑战错用途、错地址、错密码、重放、重复绑定、撤销后旧 Cookie、伪造身份、跨站及跨租户拒绝。并发同键一份 Bot、Main、DM 和双成员，异参冲突，另一账户独立。零 Run、Effect 和模型凭据。撤权后旧回执不可读。Windows go mod verify、go vet ./...、go test -count=1 ./... 退出 0。外发与费用 0。回退停服务并撤销测试会话，逆序 revert 后重建隔离库。下一项 T08.05 的 T07.03、T07.04 已复验。
+
+### T08.05 产品事务与 product Effect
+
+基线 5b3c050。T08.04 和 T07.03、T07.04 均已核验。冻结 internal/server/{dispatch,resources,access,api,bots}.go、migrations/{00011_product.sql,migrate.go,README.md}、tests/live/t08_05_test.go、tests/pg.sh、README.md、AGENTS.md。只扩展 run.pick，普通改名直写回执。产品测试限显式 grant 和私有测试目录的无费用定长回执文件，测试真实创建、进程强杀后只查原件、晚证据、撤权、满载时直接取消及权限分区。回归通过后停批，不做公开聊天。
+
+**结果 pass，限无计费的受控产品操作**。23:20–23:29 +08:00。PATCH /api/bots/{id} 带 version、name、expected_revision，按当前授权先查原请求再核版本，改名与回执同事务。没有 domain Run、模型、账务或设备动作。产品事件复用 run.pick。登录角色决定分区，交接事务重核租户、会话、授权修订、Bot 和租约，确认事件与转移派发代次同提交。
+
+仅限一次性测试库，使用空的 0700 私有目录作为 HISUDA_PROBE_DIR，管理员显式授予合成账户 bot.probe，见 tests/live/t08_05_test.go。POST /api/bots/{id}/probe 带 version 和 expected_revision，202 仅证明持久受理。按返回的 status_url 查询，或 POST 其 /cancel 子路径带 version=1。只在服务端指定目录以原 Effect UUID 排他创建 64 字节摘要文件。进程重启后仍用原目录。完成证据不足只查文件，缺失、冲突或超时保留 unknown，有界核查最多一小时后需人工核实。默认禁用。无任意路径、文件上传或业务文件接口。
+
+首次 TestT0805 退出 0。审查后修正运行分区的占用过滤、过期投影刷新、监听成功前启动领取、控制和普通读取容量隔离。单独测试未授予操作、同键改名重放、版本冲突、异租户、排队中授权版本变化、旧代次证据、文件冲突和取消未知。测试通过实际 API 身份验证任意指定领取与直接改写 Effect 均拒绝。注入确认失败后强杀子进程。复测在提交延迟期间直接强杀，阻止成功回执持久化。服务重新读取原文件，文件身份和修改时间未变。五个受控 runtime 领取占满名额时取消约 14.34 ms。1.2 秒慢提交期间读取状态与 Bot、登出共 16.30 ms，前后均核实故障锁仍在。最终专项 99151 → 99195，正常 Effect 01a27a52-2c04-7382-8a90-63b595374911，恢复 01a27a52-2cd6-717f-832b-a9226855ea3f，冲突 01a27a52-419d-70bc-92f5-b66a4658df1a。未访问第三方，无费用。
+
+### V2-06 工程报告与交接
+
+2026-12-15，Go 1.27.5，两端 amd64，WSL Ubuntu 24.04 PG18.7，配置 SHA-256 b36d3284bd1a9fa2a3d5d591d959202e9c1f76f65e979eb1af89f3089ec3ee26。制品与结构摘要均在 migrations/migrate.go。分卡实际差异运行 git log --reverse --stat 6b48f46..HEAD 查看。T08.01 为 31aebce，T08.02 为 cafc343，T08.04 为 5b3c050，T08.05 为本节所在提交。无前端或历史仓库改动。
+
+**复现**。使用 V2-04 记录的非 root WSL PATH、libpq 和 Go 离线设置。空出 8000 与 57362，每条命令独立集群，禁止将专项并入同一测试库。以下命令最终退出 0，断言已实际执行。Windows 原生 PG 未验。
+
+```bash
+bash tests/pg.sh rollback
+bash tests/pg.sh upgrade go test -race -count=1 -v -run '^TestT060[23]$' ./...
+bash tests/pg.sh history go test -race -count=1 -v -run '^TestT0701$' ./...
+bash tests/pg.sh previous go test -race -count=1 -v -run '^TestT0702$' ./...
+bash tests/pg.sh go test -race -count=1 -v -run '^TestT0703$' ./...
+bash tests/pg.sh go test -race -count=1 -v -run '^TestT0704$' ./...
+bash tests/pg.sh billing go test -race -count=1 -v -run '^TestT0802$' ./...
+bash tests/pg.sh go test -race -count=1 -v -run '^TestBudgetRace$' ./...
+bash tests/pg.sh go test -race -count=1 -v -run '^TestRootLimits$' ./...
+bash tests/pg.sh go test -race -count=1 -v -run '^TestT0804$' ./...
+bash tests/pg.sh identity go test -race -count=1 -v -run '^TestT0805$' ./...
+```
+
+空库、1/2/8/9/10 到 11 的迁移竞争分别只应用所缺版本，另一进程零应用。v2 历史摘要不变，重复迁移、低权、错误库、漂移及未知版本拒绝通过。23:26–23:30 +08:00（WSL 时钟约快一分钟），Windows LLVM-MinGW 和 WSL GCC 均运行 go mod verify、go build -mod=readonly ./...、go run -mod=readonly ./cmd/hisuda --help、go vet ./...、go test -count=1 -json ./...、go test -race -count=3 -shuffle=on ./...，均退出 0。普通回归各 153 pass、19 skip、0 fail，跳过为七个早期模型和十二个数据库入口，未折算通过。19 项中数据库测试由以上专库执行，TestT0801 的普通模式仅验离线部分。最后调整产品工作连接后两端重新构建、验模块、vet、普通及三轮竞态回归，并在 WSL 重测 T08.04、05，均退出 0。原生实调只在对应卡执行一次验收流程，未随回归重新外发。
+
+**费用与边界**。OpenAI 共四次尝试，两次 confirmed 合计 194 入、126 出，按前批价格估算 0.006592 美元。直连超时和流中取消两次未知。四个额外接口各一次，三次正确、Qwen 无响应，分项见上。全部测试授权已用完，无自动重试。未核供应商账单，不推算实际总额。没有启用 SDK、客户推理、公开消息、正式权益、支付、Host、生产或 UI，独立接口探测不替代后续集成。
+
+**回退**。先停止 serve 与领取，保存账务、原回执、未知操作及受控目录。按 T08.05、04、02、01 逆序逐项 git revert，重建相应版本隔离库。不得回改已应用迁移或让旧程序写新库。已发生外发不可撤销。本地提交后停在 V2-06。下一批 **V2-07**，T09.01 需核 T08.05 和 T08.02，随后按 T09.02 → T09.03 → T09.04 推进。真实推理须另获授权。未推送、部署或创建 CI。
