@@ -25,6 +25,7 @@ var release = []struct{ file, artifact, schema string }{
 	{"00006_control.sql", "281f4c28a5dc5cc2c44ebd75fb1e526fb4256bb07677b66b75bbdd4855972652", "6b4b8421534d2900876bfbcab5bf129b7df5965e1db6aa574c0008e49b513cfa"},
 	{"00007_recovery.sql", "f3ae9c43359bde072b105dba3c4f4b15584a0a9a7a5e91644e6fd8a87dc78954", "cb692580237786c576c55e5507332b80c6b156e8530cbd15048e4b95adc9159c"},
 	{"00008_recovery_limits.sql", "69e5273f1d32e86f3b2d6260788d4ec6edf1f1ee1f7d3bdd7990842384769475", "519fd02bac2f4001f63cb1b662987d7a38734c257b1172b37cd1621972079deb"},
+	{"00009_billing.sql", "e0821140ab65bd511a725fcc355712bc7776c1a4b88f63951feb237975af304e", "15feb0b22bc535aa6e7af8f507641cb60389b16b37b3b4306fa8e20d3029b9a7"},
 }
 
 // Stable catalog properties only. No data, installation-specific OIDs or statistics.
@@ -123,6 +124,9 @@ func Up(ctx context.Context, cfg *pgxpool.Config) (int, error) {
 
 // Driver diagnostics can contain SQL and connection settings.
 func Reason(err error) string {
+	if s := err.Error(); strings.HasPrefix(s, "schema_drift ") && len(s) == 77 {
+		return s
+	}
 	for _, s := range []string{"schema_drift", "unsupported_database_version", "unknown_database", "migration_manifest", "migration_digest", "database_identity_rejected"} {
 		if strings.Contains(err.Error(), s) {
 			return s

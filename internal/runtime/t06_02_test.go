@@ -40,9 +40,9 @@ func (m *dbProtocol) Complete(ctx context.Context, r *ModelRequest) (ModelReply,
 	}
 	m.calls++
 	if m.tool && m.calls == 1 {
-		return ModelReply{RequestID: spec.RequestID, FinishReason: "tool_calls", Call: ToolCall{ID: "calc", Name: "multiply_integers", Arguments: `{"a":7,"b":6}`}}, nil
+		return ModelReply{RequestID: spec.RequestID, ProviderRequestID: "fixture-" + spec.RequestID, Usage: Usage{State: "confirmed", Input: 40, Output: 8}, FinishReason: "tool_calls", Call: ToolCall{ID: "calc", Name: "multiply_integers", Arguments: `{"a":7,"b":6}`}}, nil
 	}
-	return ModelReply{RequestID: spec.RequestID, FinishReason: "stop", Text: "ACK"}, nil
+	return ModelReply{RequestID: spec.RequestID, ProviderRequestID: "fixture-" + spec.RequestID, Usage: Usage{State: "confirmed", Input: 40, Output: 8}, FinishReason: "stop", Text: "ACK"}, nil
 }
 func testAgent(t *testing.T, m ModelInterface) *AgentState {
 	t.Helper()

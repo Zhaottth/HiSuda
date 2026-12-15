@@ -3,8 +3,10 @@ package runtime
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -255,7 +257,12 @@ type ModelRequest struct {
 	claimed *atomic.Bool
 }
 
+func DevAccount(key string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.TrimSpace(key))))
+}
+
 type ModelSpec struct {
+	Account                                                         string
 	RequestID, RootID, RunID, Purpose, ModelRef, ModelConfigVersion string
 	InputIDs                                                        []string
 	SourceSnapshotRef, RequestSourceManifestRef                     string
@@ -290,7 +297,7 @@ func newID() string {
 
 func newRequest(id, run string, inputs []string, messages []Message) *ModelRequest {
 	return &ModelRequest{claimed: new(atomic.Bool), spec: ModelSpec{
-		RequestID: id, RootID: run, RunID: run, Purpose: "dev_chat", ModelRef: DevModel, ModelConfigVersion: DevVersion,
+		Account: DevAccount(os.Getenv(DevKey)), RequestID: id, RootID: run, RunID: run, Purpose: "dev_chat", ModelRef: DevModel, ModelConfigVersion: DevVersion,
 		InputIDs: inputs, SourceSnapshotRef: id + "/source", RequestSourceManifestRef: id + "/manifest",
 		Messages: messages, OutputLimit: 512, Deadline: time.Now().Add(45 * time.Second), OutputMode: "text",
 	}}

@@ -227,7 +227,7 @@ func (s *historyStore) startModel(ctx context.Context, req *ModelRequest) (attem
 	}
 	if data != nil {
 		var prev ModelSpec
-		if json.Unmarshal(data, &prev) != nil || prev.RootID != spec.RootID || prev.ModelConfigVersion != spec.ModelConfigVersion || prev.ModelRef != spec.ModelRef ||
+		if json.Unmarshal(data, &prev) != nil || prev.Account != spec.Account || prev.RootID != spec.RootID || prev.ModelConfigVersion != spec.ModelConfigVersion || prev.ModelRef != spec.ModelRef ||
 			!slices.Equal(prev.InputIDs, spec.InputIDs) || !slices.Equal(prev.ToolSpecs, spec.ToolSpecs) || !prev.Deadline.After(time.Now()) || len(prev.Messages) != len(spec.Messages) {
 			return x, errors.New("stale_prepared_model")
 		}

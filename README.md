@@ -387,3 +387,26 @@ WSL go test -race -count=1 -run 'TestT0801|TestDeveloperCapacity|TestFollowUpCon
 - 75fdc69cfc5c2ae46a8c59ba7c05f0fd / req_78b1d763a34b4e75ae134882311eeeab，首片 4.564 秒，4 片，控制约 1.59 ms，本地停止，上游费用与终态未知。同键重读无新增调用。至此用三次。未查账单。
 
 回退先停止服务再 revert 本卡。下一项 T08.02 还需 T07.02。
+
+### T08.02 模型预算与唯一结算
+
+基线 31aebce，前置 T08.01 和 T07.02 已核。复用 00001 现有八张账务表、00004 的 UUID 请求和 00008 派发函数。冻结 migrations/{00009_billing.sql,migrate.go,README.md}、internal/server/{billing,catalog}.go、internal/runtime/{runtime,model,store}.go、internal/runtime/providers/openai.go、cmd/hisuda/main.go、tests/live/t08_02_test.go、tests/pg.sh、README.md。旧缺参故障样本须改用真实密封请求，限定 internal/runtime/t07_02_test.go 和 t06_02_test.go。先测空库、v8 升级、重复、超限、竞抢、未知、重放和复式平衡，再测最后一次真实模型。
+
+**独立接口连通性核验**。用户另授权四个地址各一次合成短问答，上限各 512 输出 token。23:08 +08:00 PowerShell HttpClient 禁重定向，按授权文件直接 POST chat/completions。无重试，未加入应用或 T08.03 门禁。Kimi 的文件只指定服务，先用同账户 GET /models 返回清单选 kimi-k3。未查询各供应商账单，费用未知。
+
+| 模型 | 请求 / 脱敏回执 | 时间与结果 |
+|---|---|---|
+| gemini-4-hydrogen medium | f8ccb3a0394e4a85985b6cd223a8a191 / CFgha4f-LZqg9tMP_umSuQM | HTTP 200，4966 ms，正确，50 入 3 出 |
+| hy4-flash | a1565b1d3e8c481f8bf83ec9147d48d3 / 5e3ad100-1429-4af5-9a12-141f5d7fd370 | HTTP 200，2162 ms，正确，35 入 32 出 |
+| kimi-k3 | 6c12f0be8fdf4f05be566331444c5f84 / chatcmpl-0e7a947b13d6656a884177ee5 | HTTP 200，3627 ms，正确，99 入 46 出 |
+| qwen3.8-27b | fb1c99aeec414b9283803c8ade0984d4 | 直连本地授权地址 5021 ms 无 HTTP 响应，blocked，未取得用量 |
+
+为复用现有 siblingSQL 和真实租约入口、避免在外部测试暴露内部租约句柄，补入 internal/runtime/t08_02_test.go 验两个 Bot 同付款方并发与根限额。
+
+补入 internal/runtime/t07_04_test.go。T07.04 的未派发工具断点手写模型回执只留 finish，丢失已取得的协议计量，导致未知占用正确阻止后续请求。补全证据字段，保留原 4096 根限制、取消和唯一配对断言。缺回执场景另由 TestT0802 验证。
+
+**结果 pass，限开发服务身份**。23:08–23:15 +08:00，Goose 9。实际文件见本卡 git show --stat。固定价卡在 00009 的 dev 权益快照，输入、输出分别按 8、40 开发微单位，缓存包含在输入内。原请求和密钥指纹密封，传输逐次复核。Runtime 先保存模型 Effect，再在同一短事务经 app.reserve_model、步数、派发、历史采纳，提交后才可外发。原计量与结算随回执提交。未知保留 disputed 占用。已取得迟到证据可用 hisuda reconcile --config deploy/dev.toml --request 32位原请求号，使用 API 低权身份，只核原操作。没有供应商查询或自动重派合同。模型专用内存演示仍独立限制在 T08.01 本机开发域，客户与持久推理不使用它。
+
+- WSL bash tests/pg.sh [模式] go test -race -v -count=1 -run '^测试名$' ./...。TestT0802、TestBudgetRace、previous 模式 TestRootLimits 退出 0。两个不同 Bot 抢最后周占用仅一笔通过，102 tokens 对应 880 微单位。根费用、token、步骤耗尽拒绝且无半笔预留。丢回执保留占用，受控迟到证据追加第二修订，重复核查只扣 296。空库、v1 upgrade、v2 history、v8 previous、漂移及重跑均验证。TestT060[23]、TestT0701、02、03、04 分库 -race 通过，含强杀、旧持有者、失联未知、原键与 SIGINT。Windows go test -count=1 ./...、go vet ./... 退出 0。
+- 初版重复 root_holds 触发 42P07，移除重复索引。清单首测按实际结构摘要封存后重测。密钥变更分支首编译返回值数量有误已修。工具配置真实版本包含 +responses-multiply-v1，首轮 T07.02 遭 HS005，改按密封工具定义严格区分两个已有版本。T07.04 见上。未改旧迁移、未放宽限额。
+- WSL 私有管道 bash tests/pg.sh live T08.02 go test -v -count=1 -run '^TestT0802$' ./... 退出 0。最后一次授权，gpt-6.3-astra，2.313 秒，1ac44644b363826b489b82fc5e5e4340 / req_35bdeed503b742a7b7b4852a320be6ce，Effect 01a27a45-838b-72ea-8fc8-28725aa93e41，stop，96 入 4 出，928 开发微单位，按前批单价估算 0.000928 美元。未核账单。未验生产客户、商户支付、Task、child 或设备。回退停止派发、保存证据、revert 本卡并重建隔离库，不降级写入。T08.04 已具备 T08.01 和 T07.01。

@@ -95,7 +95,12 @@ func TestT0702(t *testing.T) {
 	if _, _, err = c.steering.enqueue("expiry", "expire", "direct"); err != nil {
 		t.Fatal(err)
 	}
-	y, err := c.store.prepare(ctx, newID(), "", map[string]any{"spec": "fault"})
+	fault, err := NewDevRequest("expire")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fault.spec.RootID = c.store.root
+	y, err := c.store.prepare(ctx, fault.spec.RequestID, "", map[string]any{"spec": fault.spec})
 	if err != nil {
 		t.Fatal(err)
 	}

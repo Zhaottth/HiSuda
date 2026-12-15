@@ -260,7 +260,7 @@ func testUndispatched(t *testing.T) {
 		t.Fatal(e)
 	}
 	f := fact{Kind: "tool_call", Request: end.RequestID, Call: end.Call.ID, Message: &Message{Role: "assistant", Call: end.Call}}
-	if err := a.store.receipt(&x, "succeeded", map[string]any{"finish": end.FinishReason}, &f); err != nil {
+	if err := a.store.receipt(&x, "succeeded", map[string]any{"finish": end.FinishReason, "usage": end.Usage, "provider": end.ProviderRequestID, "request": end.RequestID}, &f); err != nil {
 		t.Fatal(err)
 	}
 	if _, e = a.store.prepare(ctx, end.RequestID, f.Call, map[string]any{"name": end.Call.Name, "version": a.tool.spec.Version, "call": end.Call}); e != nil {

@@ -17,13 +17,27 @@ import (
 	"github.com/Zhaottth/HiSuda/migrations"
 )
 
-const usage = "Usage: hisuda --help | --version | serve --config PATH | cancel --config PATH (--root ID | --run ID) | migrate --config PATH | chat --config PATH [--stream] [--session | --input-id=ID | --resume]"
+const usage = "Usage: hisuda --help | --version | reconcile --config PATH --request ID | serve --config PATH | cancel --config PATH (--root ID | --run ID) | migrate --config PATH | chat --config PATH [--stream] [--session | --input-id=ID | --resume]"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
 func run(args []string, out, errOut io.Writer) int {
+	if len(args) == 5 && args[0] == "reconcile" && args[1] == "--config" && args[3] == "--request" && regexp.MustCompile("^[a-f0-9]{32}$").MatchString(args[4]) {
+		cfg, err := runtime.ReadDevConfig(args[2])
+		if err != nil || cfg.Database == nil {
+			fmt.Fprintln(errOut, "database_config_required")
+			return 2
+		}
+		state, err := server.Reconcile(context.Background(), cfg.Database, args[4])
+		if err != nil {
+			fmt.Fprintln(errOut, err)
+			return 1
+		}
+		fmt.Fprintln(out, state)
+		return 0
+	}
 	if len(args) == 3 && args[0] == "serve" && args[1] == "--config" {
 		cfg, err := runtime.ReadDevConfig(args[2])
 		if err != nil {

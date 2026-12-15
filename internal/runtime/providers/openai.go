@@ -87,6 +87,9 @@ func send(ctx context.Context, s runtime.ModelSpec, payload []byte, stream bool,
 	if key == "" {
 		return nil, modelError("missing_test_key")
 	}
+	if s.Account != runtime.DevAccount(key) {
+		return nil, modelError("account_changed")
+	}
 	url := endpoint
 	if len(s.ToolSpecs) > 0 {
 		url = responsesEndpoint
