@@ -26,6 +26,7 @@ var release = []struct{ file, artifact, schema string }{
 	{"00007_recovery.sql", "f3ae9c43359bde072b105dba3c4f4b15584a0a9a7a5e91644e6fd8a87dc78954", "cb692580237786c576c55e5507332b80c6b156e8530cbd15048e4b95adc9159c"},
 	{"00008_recovery_limits.sql", "69e5273f1d32e86f3b2d6260788d4ec6edf1f1ee1f7d3bdd7990842384769475", "519fd02bac2f4001f63cb1b662987d7a38734c257b1172b37cd1621972079deb"},
 	{"00009_billing.sql", "e0821140ab65bd511a725fcc355712bc7776c1a4b88f63951feb237975af304e", "15feb0b22bc535aa6e7af8f507641cb60389b16b37b3b4306fa8e20d3029b9a7"},
+	{"00010_identity.sql", "60a3ba9e6b4f975f40e26f419ebba0e547601fab2ea82998c8052964ee48cec5", "0fe86c5c7010d081a0458b8738b96e562a1afcfa7b970c6d46bb166a8ca7468e"},
 }
 
 // Stable catalog properties only. No data, installation-specific OIDs or statistics.

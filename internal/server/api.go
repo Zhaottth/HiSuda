@@ -191,12 +191,20 @@ func (d *developer) invoke(w http.ResponseWriter, r *http.Request) {
 }
 
 func Serve(ctx context.Context, cfg runtime.DevConfig, model runtime.ModelInterface, log io.Writer) error {
+	var handler http.Handler
 	if cfg.Database != nil {
-		return errors.New("developer_requires_model_only_config")
-	}
-	handler, err := DevHandler(model, os.Getenv("HISUDA_DEV_TOKEN"))
-	if err != nil {
-		return err
+		c, err := openCustomers(ctx, cfg.Database)
+		if err != nil {
+			return err
+		}
+		defer c.db.Close()
+		handler = c
+	} else {
+		h, err := DevHandler(model, os.Getenv("HISUDA_DEV_TOKEN"))
+		if err != nil {
+			return err
+		}
+		handler = h
 	}
 	pair, err := tls.LoadX509KeyPair(os.Getenv("HISUDA_TLS_CERT"), os.Getenv("HISUDA_TLS_KEY"))
 	if err != nil {

@@ -410,3 +410,13 @@ WSL go test -race -count=1 -run 'TestT0801|TestDeveloperCapacity|TestFollowUpCon
 - WSL bash tests/pg.sh [模式] go test -race -v -count=1 -run '^测试名$' ./...。TestT0802、TestBudgetRace、previous 模式 TestRootLimits 退出 0。两个不同 Bot 抢最后周占用仅一笔通过，102 tokens 对应 880 微单位。根费用、token、步骤耗尽拒绝且无半笔预留。丢回执保留占用，受控迟到证据追加第二修订，重复核查只扣 296。空库、v1 upgrade、v2 history、v8 previous、漂移及重跑均验证。TestT060[23]、TestT0701、02、03、04 分库 -race 通过，含强杀、旧持有者、失联未知、原键与 SIGINT。Windows go test -count=1 ./...、go vet ./... 退出 0。
 - 初版重复 root_holds 触发 42P07，移除重复索引。清单首测按实际结构摘要封存后重测。密钥变更分支首编译返回值数量有误已修。工具配置真实版本包含 +responses-multiply-v1，首轮 T07.02 遭 HS005，改按密封工具定义严格区分两个已有版本。T07.04 见上。未改旧迁移、未放宽限额。
 - WSL 私有管道 bash tests/pg.sh live T08.02 go test -v -count=1 -run '^TestT0802$' ./... 退出 0。最后一次授权，gpt-6.3-astra，2.313 秒，1ac44644b363826b489b82fc5e5e4340 / req_35bdeed503b742a7b7b4852a320be6ce，Effect 01a27a45-838b-72ea-8fc8-28725aa93e41，stop，96 入 4 出，928 开发微单位，按前批单价估算 0.000928 美元。未核账单。未验生产客户、商户支付、Task、child 或设备。回退停止派发、保存证据、revert 本卡并重建隔离库，不降级写入。T08.04 已具备 T08.01 和 T07.01。
+
+### T08.04 客户身份与默认私聊
+
+基线 cafc343。T08.01、T07.01 交付和本批复验均在上文。冻结 internal/server/{identity,access,secrets,bots,api,wire}.go、migrations/{00010_identity.sql,migrate.go,README.md}、go.mod、go.sum、tests/live/{t08_04_test,t08_01_test}.go、README.md。沿用进程、测试 TLS 和数据库配置，复用基线表。仅密码方式，验隔离账户、凭据、挑战单次、撤权、越权、并发唯一 Main/DM 与幂等。未开通短信或客户推理。
+
+**结果 pass，限测试客户密码通路**。23:15–23:19 +08:00，Goose 10。使用 Go 官方扩展 x/crypto 的 Argon2id 和其 CPU 依赖 x/sys，版本沿用原 go mod graph 已选择的 v0.58.0、v0.50.0。BSD 许可。两端仅预取这两个模块时指定 proxy.golang.org，摘要一致，验证阶段 GOPROXY=off。go.sum SHA-256 为 282c7bfb206c2d33bb5376c99c0e90cba0023ef212495d34ef4585be7e731d5b。实际路径见 git show --stat。未新建身份表或第二套授权。
+
+测试库运行 hisuda serve --config deploy/dev.toml，使用 API 低权密码和 T08.01 证书，禁止同时注入开发令牌、模型、迁移与 Runtime 凭据。只接受 localhost:8000 TLS，写操作要求同源 Origin、JSON、version=1 和唯一幂等键。GET /health 读通道状态。POST /api/auth/challenges 带 email、channel=password 和 purpose=register 或 login。两分钟内将 challenge、原 email、purpose、password 和 agreement 送 /api/auth/password。注册须明确接受 dev-1。邮箱只作登录名，未核实邮箱所有权。密码独立盐 Argon2id，64 MiB、三轮、并行度一，最多并行两个。Cookie 仅 HTTPS、HttpOnly、SameSite Strict，不带 Domain，半小时失效，无刷新。POST /api/auth/logout 撤销。GET 或 POST /api/bots，创建携 name。凭据表无服务直读，不向客户发放模型或设备权限。接口演示以 tests/live/t08_04_test.go 为准。未接员工、短信、OAuth、BYOK、生产替换或 UI。
+
+WSL bash tests/pg.sh go test -race -v -count=1 -run '^TestT0804$' ./... 和 previous 升级模式退出 0。实际 TLS 子进程 87031、87786，两次登录约 83、89 ms。挑战错用途、错地址、错密码、重放、重复绑定、撤销后旧 Cookie、伪造身份、跨站及跨租户拒绝。并发同键一份 Bot、Main、DM 和双成员，异参冲突，另一账户独立。零 Run、Effect 和模型凭据。撤权后旧回执不可读。Windows go mod verify、go vet ./...、go test -count=1 ./... 退出 0。外发与费用 0。回退停服务并撤销测试会话，逆序 revert 后重建隔离库。下一项 T08.05 的 T07.03、T07.04 已复验。

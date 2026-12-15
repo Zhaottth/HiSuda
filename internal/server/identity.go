@@ -1,0 +1,89 @@
+package server
+
+import (
+	"net/http"
+	"net/mail"
+	"strings"
+)
+
+func loginTarget(s, flow string) []byte {
+	if len(s) > 254 || flow != "register" && flow != "login" || strings.TrimSpace(s) != s {
+		return nil
+	}
+	a, e := mail.ParseAddress(s)
+	if e != nil || a.Address != s {
+		return nil
+	}
+	return digest(strings.ToLower(s))
+}
+
+func (c *customers) challenge(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Version                 int
+		Channel, Purpose, Email string
+	}
+	if !decode(w, r, &in, "version", "channel", "purpose", "email") {
+		return
+	}
+	if in.Channel != "password" {
+		reject(w, 503, "channel_unconfigured")
+		return
+	}
+	addr := loginTarget(in.Email, in.Purpose)
+	if in.Version != 1 || addr == nil {
+		reject(w, 422, "invalid_challenge")
+		return
+	}
+	proof := nonce() + nonce()
+	_, err := c.db.Exec(r.Context(), "select app.password_challenge($1,$2,$3,$4)", addr, digest(proof), in.Purpose, r.Header.Get("Idempotency-Key"))
+	if err != nil {
+		failure(w, err)
+		return
+	}
+	reply(w, 200, map[string]any{"version": 1, "challenge": proof, "delivery": "not_required", "expires_in": 120})
+}
+func (c *customers) password(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Version                                        int
+		Email, Purpose, Challenge, Password, Agreement string
+	}
+	if !decode(w, r, &in, "version", "email", "purpose", "challenge", "password", "agreement") {
+		return
+	}
+	addr := loginTarget(in.Email, in.Purpose)
+	if in.Version != 1 || addr == nil || len(in.Challenge) != 64 || len(in.Password) < 12 || len(in.Password) > 256 || in.Purpose == "register" && in.Agreement != "dev-1" {
+		reject(w, 422, "invalid_credentials_form")
+		return
+	}
+	select {
+	case c.passwords <- struct{}{}:
+		defer func() { <-c.passwords }()
+	default:
+		reject(w, 429, "authentication_busy")
+		return
+	}
+	ctx := r.Context()
+	proof := digest(in.Challenge)
+	var record string
+	if err := c.db.QueryRow(ctx, "select app.password_record($1,$2,$3)", addr, proof, in.Purpose).Scan(&record); err != nil {
+		failure(w, err)
+		return
+	}
+	hash := passwordProof(in.Password, record, in.Purpose == "register")
+	token := nonce() + nonce()
+	var tenant string
+	err := c.db.QueryRow(ctx, "select app.password_session($1,$2,$3,$4,$5,$6)", addr, proof, in.Purpose, hash, digest(token), in.Agreement).Scan(&tenant)
+	if err != nil {
+		failure(w, err)
+		return
+	}
+	switch tenant {
+	case "denied":
+		reject(w, 401, "authentication_failed")
+	case "conflict":
+		reject(w, 409, "identity_conflict")
+	default:
+		http.SetCookie(w, cookie(token, 1800))
+		reply(w, 200, map[string]any{"version": 1, "tenants": []string{tenant}})
+	}
+}
