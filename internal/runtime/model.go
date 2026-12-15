@@ -21,6 +21,21 @@ const (
 
 type ModelInterface interface {
 	Complete(context.Context, *ModelRequest) (ModelReply, error)
+	Stream(context.Context, *ModelRequest, func(ModelDelta) error) (ModelEnd, error)
+}
+
+type ModelDelta struct {
+	ItemID string
+	Index  int
+	Text   string
+	At     time.Time
+}
+
+type ModelEnd struct {
+	ModelReply
+	State                string
+	First, Last          time.Time
+	Fragments, TextReads int
 }
 
 type ModelError struct{ Code string }

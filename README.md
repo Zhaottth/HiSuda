@@ -50,3 +50,42 @@ key_ref = "env:HISUDA_OPENAI_TEST_KEY"
 - 两次真实请求使用同一模型。按 [Astra 标准短文本单价](https://developers.openai.com/api/docs/models/gpt-6.3-astra) 每百万 token 输入 8 美元、输出 40 美元估算，每次 0.00032 美元，合计 0.00064 美元，未查账单。查阅官方 API 文档无模型外发。之前配置变更拦截及一次误写测试过滤器未匹配均不计验收。
 - 20:18–20:22，`go build -mod=readonly ./cmd/hisuda`、`go vet ./...`、`go test -race -count=1 -run '^(TestT0001|TestDevBoundaries)$' ./...` 均退出 0。实测缺配置退出 2、拒绝非指定引用、无密钥、输入越界、预取消、期限已过、复制请求重复领取。401、429、拒答、空响应、连接超时未在供应商侧诱发。
 - 回退先撤销后续依赖，再 `git revert <T01.01提交>` 并清除开发变量。外发不能撤回。下一项 T02.01 所需的一次真实问答已通过。
+
+### T02.01 原生文本流 · pass
+
+前置 T01.01 已实测，基线 `9807a634d8c1c5abc2a3ce77ca635ba4bddcaf98`。本项用 `git log --diff-filter=A --format=%H -- internal/runtime/t02_01_test.go` 定位。更新 cmd/hisuda/main.go、internal/runtime/model.go、internal/runtime/providers/openai.go 和本说明，增加 internal/runtime/t02_01_test.go 及同包解码测试 internal/runtime/providers/openai_test.go。沿用上项配置、平台和依赖摘要，无 schema 或迁移。
+
+`hisuda chat --config PATH --stream` 请求原生 SSE 和尾帧用量。每个事件最多 64 KiB、总读取最多 1 MiB，按同一 completion ID 和唯一 choice 0 聚合，同步输出文本，拒绝工具片段。只在受信开发终端使用，不广播原始事件。正常完成要求 stop、[DONE] 和非空文本，length 为截断，无终结的 EOF 为中断，取消单列。缺少用量保留 unknown。保守判据为至少两次文本读取且跨度不少于 1 ms，否则报 stream_unverified，极短回答也可能触发。读取次数不能证明链路上完全无缓冲。
+
+2026-12-15 +08:00，`$env:HISUDA_LIVE='T02.01'` 后执行 `go test -v -count=1 -run '^TestT0201$' ./...`。表中实测均退出 0、stop，返回用量已确认。测试逐一校验 1 至 60 和片段拼接，CLI 逐片输出 1 至 20。首末时间取各系统时钟，WSL 比 Windows 快约 1 分钟，延迟用本机单调时钟计算。
+
+| 环境与时间 | 本地 request_id / 供应商 request_id | 非空片段 / 文本读取 | 首片 → 末片 | 输入 / 输出 token | 估算美元 |
+|---|---|---|---|---|---|
+| Windows TestT0201 20:25:17–23 | 3bd49d9959a1c6b76cc2c33757ca5cde / req_3b18cdc7c89348b58c9da39fc3384b96 | 119 / 60 | 20:25:22.1985862 → 20:25:23.1377053，首片 4.680 秒，总计 5.631 秒 | 27 / 122 | 0.005096 |
+| Windows `.\hisuda.exe chat --config $cfg --stream` 20:26:29–35 | 3ea7123b51cc3447ea385b00d76e1a0c / req_a52a8b0d7667404ca8fca58d2e902c04 | 39 / 20 | 20:26:34.8486726 → 20:26:35.2055189 | 23 / 42 | 0.001864 |
+| WSL TestT0201 约 20:32:28–33 | 5eef31952002ef95a75c33acef1985ae / req_c28357c034c7469eb6af901b1d864a0a | 119 / 59 | 20:32:31.419741830 → 20:32:32.660443517，首片 2.853 秒，总计 4.094 秒 | 27 / 122 | 0.005096 |
+
+- 两端 `go mod verify`、`go build -mod=readonly -o <本机输出> ./cmd/hisuda`、`go vet ./...` 和 `go test -race -count=1 -run '^(TestT0001|TestDevBoundaries|TestStream.*)$' ./...` 均退出 0。预取消、实际关闭管道和 15 个解码边界用例通过。单次缓冲、拒绝、截断、异常索引、残缺事件、部分工具 JSON 等只验证了解码分支，未在真实代理或供应商侧诱发这些错误，也未实测在途撤销。未验公开发布、F03 全流程或生产账务。
+- T01.01 回归使用安装后的 Windows 启动器，20:31:16–21，TestT0101 显式启用并通过，42，stop，4.482 秒，0399d5596e161910f03e5588df0ee4ef / req_9dbe1a6a669b4b8daf3a455b37a373eb，20 入 4 出，估算 0.00032 美元。
+- 本批合计 6 次真实 OpenAI 请求，137 入、298 出。按上述标准价估算 0.013016 美元，未核账。T01.01 含环境复验共 0.00096 美元，T02.01 共 0.012056 美元。无其他业务外发。
+- 回退用 `git revert <T02.01提交>`，重建两端二进制。下批从 V2-02 的 T03.01 开始，需重新核对实际前置。本批在此停止。
+
+## 这台开发机的可复用环境
+
+环境文件留在仓库外。Windows 当前用户目录 `%LOCALAPPDATA%\HiSuda\V2-01` 保存启动脚本、源码路径、单一配置、DPAPI 加密的 OpenAI 测试密钥、已核验的 LLVM-MinGW 和程序。按需注入子进程，退出恢复环境。原始授权文件由用户管理，未修改或纳入版本控制。仅此仓库设置 core.autocrlf=input，Windows 与 WSL 共用源码。
+
+Ubuntu 24.04 WSL2 使用 `~/.local/bin/hisuda-dev` 和 `~/.local/share/hisuda/v2-01`，系统 GCC 13.3.0，Go 1.27.5 linux/amd64。通过 go.dev 下载清单核对分段下载的官方归档 SHA-256 为 `174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91`，单连接下载超时未使用。无 Linux 明文密钥副本，无全局 PATH 修改或系统服务。
+
+在 PowerShell 中可从任意目录运行。check 在 Windows 20:29:49–53 和 WSL（宿主机计时 20:30:50–20:31:04）各成功一次。check 会重建本地程序、校验依赖、运行 vet 和离线竞态测试，无模型请求。chat、stream、T01.01、T02.01 每次各有一次真实外发，仅在确认额度后单独运行。
+
+```powershell
+$dev = "$env:LOCALAPPDATA\HiSuda\V2-01\hisuda-dev.ps1"
+& $dev check
+& $dev check -WSL
+# & $dev chat -Prompt '17 + 25 等于多少？'
+# & $dev stream -Prompt '依次列出从 1 到 60 的整数'
+# & $dev T01.01
+# & $dev T02.01 -WSL
+```
+
+撤销环境时仅移除上述两个专用目录和 WSL 启动脚本，运行 `git config --local --unset core.autocrlf` 恢复继承。移除本地密钥副本不会撤销供应商密钥。

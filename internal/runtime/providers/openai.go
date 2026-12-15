@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Zhaottth/HiSuda/internal/runtime"
 )
@@ -25,6 +27,12 @@ type chatBody struct {
 	Reasoning string            `json:"reasoning_effort"`
 	Limit     int               `json:"max_completion_tokens"`
 	Store     bool              `json:"store"`
+	Stream    bool              `json:"stream,omitempty"`
+	Options   *streamOptions    `json:"stream_options,omitempty"`
+}
+
+type streamOptions struct {
+	IncludeUsage bool `json:"include_usage"`
 }
 
 type tokenCounts struct {
@@ -93,6 +101,10 @@ func send(ctx context.Context, s runtime.ModelSpec, b chatBody, r *runtime.Model
 	}
 	r.ProviderRequestID = resp.Header.Get("X-Request-Id")
 	if resp.StatusCode == http.StatusOK {
+		if b.Stream && !strings.EqualFold(strings.TrimSpace(strings.SplitN(resp.Header.Get("Content-Type"), ";", 2)[0]), "text/event-stream") {
+			resp.Body.Close()
+			return nil, modelError("not_event_stream")
+		}
 		return resp.Body, nil
 	}
 	resp.Body.Close()
@@ -113,28 +125,62 @@ func send(ctx context.Context, s runtime.ModelSpec, b chatBody, r *runtime.Model
 }
 
 func (OpenAI) Complete(parent context.Context, req *runtime.ModelRequest) (runtime.ModelReply, error) {
-	r := runtime.ModelReply{Usage: runtime.Usage{State: "unknown"}}
+	end, err := call(parent, req, nil)
+	return end.ModelReply, err
+}
+
+func (OpenAI) Stream(parent context.Context, req *runtime.ModelRequest, emit func(runtime.ModelDelta) error) (runtime.ModelEnd, error) {
+	if emit == nil {
+		return runtime.ModelEnd{State: "failed"}, modelError("missing_sink")
+	}
+	return call(parent, req, emit)
+}
+
+func call(parent context.Context, req *runtime.ModelRequest, emit func(runtime.ModelDelta) error) (end runtime.ModelEnd, err error) {
+	end.State = "failed"
+	r := &end.ModelReply
+	r.Usage.State = "unknown"
 	s, err := req.Claim()
 	if err != nil {
-		return r, err
+		return end, err
 	}
 	r.RequestID, r.Model = s.RequestID, s.ModelRef
 	ctx, cancel := context.WithDeadline(parent, s.Deadline)
 	defer cancel()
+	defer func() {
+		if ctx.Err() != nil {
+			end.State = "canceled"
+			err = transportError(ctx, ctx.Err())
+		}
+	}()
 	if ctx.Err() != nil {
-		return r, transportError(ctx, ctx.Err())
+		return end, transportError(ctx, ctx.Err())
 	}
-	body, err := send(ctx, s, chatBody{Model: s.ModelRef, Messages: s.Messages, Reasoning: "low", Limit: s.OutputLimit}, &r)
+	payload := chatBody{Model: s.ModelRef, Messages: s.Messages, Reasoning: "low", Limit: s.OutputLimit}
+	if emit != nil {
+		payload.Stream = true
+		payload.Options = &streamOptions{IncludeUsage: true}
+	}
+	body, err := send(ctx, s, payload, r)
 	if err != nil {
-		return r, err
+		return end, err
 	}
 	defer body.Close()
+	if emit != nil {
+		err = decodeStream(ctx, body, &end, emit)
+	} else {
+		err = decodeReply(ctx, body, r)
+	}
+	return end, err
+}
+
+func decodeReply(ctx context.Context, body io.Reader, r *runtime.ModelReply) error {
 	data, err := io.ReadAll(io.LimitReader(body, 1<<20+1))
 	if err != nil {
-		return r, transportError(ctx, err)
+		return transportError(ctx, err)
 	}
 	if len(bytes.TrimSpace(data)) == 0 {
-		return r, modelError("empty_response")
+		return modelError("empty_response")
 	}
 	var reply struct {
 		ID, Model string
@@ -145,28 +191,169 @@ func (OpenAI) Complete(parent context.Context, req *runtime.ModelRequest) (runti
 		Usage *tokenCounts
 	}
 	if len(data) > 1<<20 || json.Unmarshal(data, &reply) != nil {
-		return r, modelError("invalid_response")
+		return modelError("invalid_response")
 	}
 	r.Usage = reply.Usage.usage()
 	r.CompletionID = reply.ID
 	if len(reply.Choices) == 0 {
-		return r, modelError("empty_response")
+		return modelError("empty_response")
 	}
 	if len(reply.Choices) != 1 || reply.ID == "" || reply.Model == "" {
-		return r, modelError("invalid_response")
+		return modelError("invalid_response")
 	}
 	r.Model = reply.Model
 	c := reply.Choices[0]
 	r.FinishReason = c.Finish
 	if c.Message.Refusal != "" || c.Finish == "content_filter" {
-		return r, modelError("refused")
+		return modelError("refused")
 	}
 	if c.Finish != "stop" && c.Finish != "length" {
-		return r, modelError("unexpected_finish")
+		return modelError("unexpected_finish")
 	}
 	if strings.TrimSpace(c.Message.Content) == "" {
-		return r, modelError("empty_response")
+		return modelError("empty_response")
 	}
 	r.Text = c.Message.Content
-	return r, nil
+	return nil
+}
+
+// Stamp body reads, not callback completion times. Multiple events may arrive together.
+type arrivalReader struct {
+	io.Reader
+	at    time.Time
+	reads int
+}
+
+func (r *arrivalReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if n > 0 {
+		r.at = time.Now()
+		r.reads++
+	}
+	return n, err
+}
+
+type chatChunk struct {
+	ID, Model string
+	Error     json.RawMessage
+	Usage     *tokenCounts
+	Choices   []struct {
+		Index  *int
+		Finish string `json:"finish_reason"`
+		Delta  struct {
+			Content, Refusal string
+			Tools            json.RawMessage `json:"tool_calls"`
+			Function         json.RawMessage `json:"function_call"`
+		}
+	}
+}
+
+// This profile requests exactly one text choice. Reject other indices and tool
+// fragments. A synchronous sink applies backpressure without a reader goroutine.
+func decodeStream(ctx context.Context, body io.Reader, end *runtime.ModelEnd, emit func(runtime.ModelDelta) error) error {
+	input := &arrivalReader{Reader: io.LimitReader(body, 1<<20)}
+	scan := bufio.NewScanner(input)
+	scan.Buffer(make([]byte, 64<<10), 64<<10)
+	var data, text strings.Builder
+	lastRead := 0
+	for scan.Scan() {
+		if ctx.Err() != nil {
+			return transportError(ctx, ctx.Err())
+		}
+		line := scan.Text()
+		if strings.HasPrefix(line, ":") {
+			continue
+		}
+		if line != "" {
+			if !strings.HasPrefix(line, "data:") || data.Len()+len(line) > 64<<10 || !utf8.ValidString(line) {
+				return modelError("invalid_event")
+			}
+			data.WriteString(strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
+			data.WriteByte('\n')
+			continue
+		}
+		if data.Len() == 0 {
+			continue
+		}
+		event := strings.TrimSpace(data.String())
+		data.Reset()
+		if event == "[DONE]" {
+			end.Text = text.String()
+			switch {
+			case end.FinishReason == "":
+				end.State = "interrupted"
+				return modelError("interrupted")
+			case end.FinishReason == "length":
+				end.State = "truncated"
+				return modelError("truncated")
+			case strings.TrimSpace(end.Text) == "":
+				return modelError("empty_response")
+			case end.TextReads < 2 || end.Last.Sub(end.First) < time.Millisecond:
+				return modelError("stream_unverified")
+			default:
+				end.State = "completed"
+				return nil
+			}
+		}
+		var c chatChunk
+		if json.Unmarshal([]byte(event), &c) != nil {
+			return modelError("invalid_event")
+		}
+		if len(c.Error) > 0 {
+			return modelError("upstream_error")
+		}
+		if c.ID == "" || c.Model == "" {
+			return modelError("invalid_event")
+		}
+		if end.CompletionID == "" {
+			end.CompletionID = c.ID
+			end.Model = c.Model
+		}
+		if c.ID != end.CompletionID || c.Model != end.Model {
+			return modelError("item_mismatch")
+		}
+		if c.Usage != nil {
+			end.Usage = c.Usage.usage()
+		}
+		if len(c.Choices) == 0 && c.Usage != nil && end.FinishReason != "" {
+			continue
+		}
+		if len(c.Choices) != 1 || end.FinishReason != "" {
+			return modelError("unexpected_choice")
+		}
+		choice := c.Choices[0]
+		if choice.Index == nil || *choice.Index != 0 {
+			return modelError("unexpected_index")
+		}
+		if choice.Delta.Refusal != "" || choice.Finish == "content_filter" {
+			return modelError("refused")
+		}
+		if len(choice.Delta.Tools) > 0 || len(choice.Delta.Function) > 0 {
+			return modelError("tools_disabled")
+		}
+		switch choice.Finish {
+		case "", "stop", "length":
+			end.FinishReason = choice.Finish
+		default:
+			return modelError("unexpected_finish")
+		}
+		if part := choice.Delta.Content; part != "" {
+			if end.Fragments == 0 {
+				end.First = input.at
+			}
+			end.Last = input.at
+			if lastRead != input.reads {
+				end.TextReads++
+				lastRead = input.reads
+			}
+			end.Fragments++
+			text.WriteString(part)
+			if err := emit(runtime.ModelDelta{ItemID: c.ID, Index: *choice.Index, Text: part, At: input.at}); err != nil {
+				end.State = "interrupted"
+				return modelError("sink_error")
+			}
+		}
+	}
+	end.State = "interrupted"
+	return modelError("interrupted")
 }
