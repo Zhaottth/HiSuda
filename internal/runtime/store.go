@@ -127,6 +127,7 @@ func (d *Database) Connection(role string) (*pgxpool.Config, error) {
 }
 
 type historyStore struct {
+	notify            func()
 	unsent            *fact
 	late              sync.WaitGroup
 	control           sync.Mutex
@@ -331,13 +332,15 @@ func (s *historyStore) load(ctx context.Context, a *AgentState) error {
 // DMs owns the bounded runtime pool in the customer process. Picking and
 // admission are distinct transactions. No HTTP caller selects an event.
 type DMs struct {
-	pool    *pgxpool.Pool
-	model   ModelInterface
-	policy  Dispatch
-	account string
+	signalRoom func(string)
+	pool       *pgxpool.Pool
+	model      ModelInterface
+	policy     Dispatch
+	account    string
+	frames     bool
 }
 
-func OpenDMs(ctx context.Context, d *Database, model ModelInterface) (*DMs, error) {
+func OpenDMs(ctx context.Context, d *Database, model ModelInterface, frames bool, signalRoom func(string)) (*DMs, error) {
 	c, err := d.Connection("hisuda_runtime")
 	if err != nil {
 		return nil, err
@@ -354,7 +357,7 @@ func OpenDMs(ctx context.Context, d *Database, model ModelInterface) (*DMs, erro
 		p.Close()
 		return nil, dbFailure("dm_connection", err)
 	}
-	return &DMs{p, model, d.policy, DevAccount(key)}, nil
+	return &DMs{signalRoom, p, model, d.policy, DevAccount(key), frames}, nil
 }
 func (d *DMs) Close()          { d.pool.Close() }
 func (d *DMs) Account() string { return d.account }
@@ -385,6 +388,9 @@ func (d *DMs) Process(ctx context.Context) error {
 	}
 	// Admission already committed the input. Use a fresh in-memory projection
 	// without re-submitting it through the developer queue.
+	s.notify = func() { d.signalRoom(m.Source.Room) }
+	defer s.notify()
+	m.frames = d.frames
 	a.store, a.dm, a.inputKey = s, &m, m.Source.ID
 	a.tool, a.toolsEnabled = registerSendMessage(m.Audience), true
 	_, err = a.RunAgent(ctx, m.Body, TurnContext{}, nil)

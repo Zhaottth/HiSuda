@@ -217,7 +217,7 @@ func Serve(ctx context.Context, cfg runtime.DevConfig, model runtime.ModelInterf
 	httpd := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Request-ID", nonce())
-		if r.Host != "localhost:8000" || r.URL.RawQuery != "" || r.TLS == nil {
+		if r.Host != "localhost:8000" || r.URL.RawQuery != "" && !(strings.HasSuffix(r.URL.Path, "/events") && strings.HasPrefix(r.URL.RawQuery, "last_event_id=") && !strings.Contains(r.URL.RawQuery, "&")) || r.TLS == nil {
 			reject(w, 403, "origin_rejected")
 			return
 		}

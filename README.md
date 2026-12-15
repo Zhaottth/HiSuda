@@ -462,3 +462,5 @@ bash tests/pg.sh identity go test -race -count=1 -v -run '^TestT0805$' ./...
 见 [分卡工程报告](docs/reports/V2-07.md)。T09.01 从 Goose 12 起在独占 hisuda_test 启用。默认关闭。沿用 T08.04 客户 TLS 服务，明确设置 HISUDA_DM_MODE=publish_complete 和原 API、Runtime 两种低权密码、受限模型引用。不能同时装配开发令牌或迁移口令。仅对已有明确额度的合成测试账号按 tests/live/t09_01_test.go 的 grantDM 在隔离库限时授权。普通注册不具备推理权。
 
 已登录后 POST /api/rooms/{default_dm_id}/messages，带同源 Origin、Idempotency-Key 及 JSON 的 version=1、body，当前开发合同最多 1024 UTF-8 字节。202 后可 GET 回执的 status_url。重发前核实原键，不以新键重试未知。WSL 按 V2-04 环境执行 bash tests/pg.sh product go test -race -v -count=1 -run '^TestDM$' ./tests/live。真实外发必须另行限次授权。
+
+T09.02 从 Goose 13 可显式设 HISUDA_DM_MODE=publish_frames，默认仍关闭。GET 消息集合取快照，使用其 cursor 作 Last-Event-ID 订阅同房间 /events，按 message_revision 替换原消息。PUT /read 带 version=1、last_read_seq 与对应 cursor。中断时只补读。额外 Act 必须具备 dm.act 许可和新预留。按报告用 messages 模式复现非付费专项。

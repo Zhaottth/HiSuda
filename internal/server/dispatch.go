@@ -115,6 +115,11 @@ func (c *customers) start(parent context.Context) func() {
 	if c.dm != nil {
 		wg.Add(1)
 		go loop("dm", c.messagesReady, 250*time.Millisecond, c.dm.Process)
+		wg.Add(1)
+		go loop("expiry", nil, time.Second, func(ctx context.Context) error {
+			_, err := c.db.Exec(ctx, "select app.reap_frames()")
+			return err
+		})
 	}
 	if c.dir != nil {
 		wg.Add(2)

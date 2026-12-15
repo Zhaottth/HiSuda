@@ -256,13 +256,16 @@ func (s *historyStore) startModel(ctx context.Context, req *ModelRequest) (attem
 // A DM never loads the personal Main into the model projection. The committed
 // input is the entire permitted source set in this first customer boundary.
 type dmManifest struct {
+	Act      bool
+	Prompt   string
+	frames   bool
 	Body     string
 	Read     string `json:"read_scope"`
 	Audience string `json:"audience_scope"`
 	Release  string `json:"release_manifest"`
 	Source   struct {
-		ID               string `json:"source"`
-		Session, Account string
+		ID                     string `json:"source"`
+		Session, Account, Room string
 	} `json:"request_source_manifest"`
 }
 
@@ -279,5 +282,15 @@ func (m *dmManifest) project(spec *ModelSpec, history []Entry, tool ToolSpec) er
 	spec.InputIDs = []string{m.Source.ID}
 	spec.Messages = []Message{history[0].Message}
 	spec.ToolSpecs = []ToolSpec{tool}
+	if m.frames {
+		if m.Prompt == "" {
+			return errors.New("missing_frame_protocol")
+		}
+		spec.OutputMode = "publish_frames"
+		spec.ModelConfigVersion = DevVersion
+		spec.ResponseSchema = spec.RequestID
+		spec.ToolSpecs = nil
+		spec.Messages = []Message{{Role: "system", Content: strings.ReplaceAll(m.Prompt, "STREAM_KEY", spec.RequestID)}, history[0].Message}
+	}
 	return nil
 }

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Zhaottth/HiSuda/internal/runtime"
@@ -16,6 +17,8 @@ import (
 type customers struct {
 	dm              *runtime.DMs
 	messagesReady   chan struct{}
+	events          sync.Map
+	streams         chan struct{}
 	control, worker *pgxpool.Pool
 	dir             *os.Root
 	policy          runtime.Dispatch
@@ -26,7 +29,7 @@ type customers struct {
 
 func openCustomers(ctx context.Context, d *runtime.Database, p runtime.Dispatch, model runtime.ModelInterface) (*customers, error) {
 	mode := os.Getenv("HISUDA_DM_MODE")
-	if mode != "" && mode != "publish_complete" {
+	if mode != "" && mode != "publish_complete" && mode != "publish_frames" {
 		return nil, errors.New("invalid_dm_mode")
 	}
 	if mode == "" && (os.Getenv(runtime.DevKey) != "" || os.Getenv("HISUDA_RUNTIME_PASSWORD") != "") || os.Getenv("HISUDA_DEV_TOKEN") != "" || os.Getenv("HISUDA_MIGRATION_PASSWORD") != "" || d.DevBot != "" {
@@ -61,7 +64,7 @@ func openCustomers(ctx context.Context, d *runtime.Database, p runtime.Dispatch,
 		db.Close()
 		return nil, errors.New("control_pool")
 	}
-	c := &customers{db: db, control: control, passwords: make(chan struct{}, 2), policy: p, wake: make(chan struct{}, 1)}
+	c := &customers{db: db, streams: make(chan struct{}, 32), control: control, passwords: make(chan struct{}, 2), policy: p, wake: make(chan struct{}, 1)}
 	if path != "" {
 		c.worker, err = pgxpool.NewWithConfig(ctx, cfg.Copy())
 		if err != nil {
@@ -78,7 +81,7 @@ func openCustomers(ctx context.Context, d *runtime.Database, p runtime.Dispatch,
 		}
 	}
 	if mode != "" {
-		c.dm, err = runtime.OpenDMs(ctx, d, model)
+		c.dm, err = runtime.OpenDMs(ctx, d, model, mode == "publish_frames", c.signalRoom)
 		if err != nil {
 			c.close()
 			return nil, err
@@ -107,6 +110,9 @@ func failure(w http.ResponseWriter, err error) {
 		case "23514", "22P02":
 			reject(w, 422, "invalid_parameter")
 			return
+		case "HS010":
+			reject(w, 410, "cursor_expired")
+			return
 		case "HS004":
 			reject(w, 429, "limited")
 			return
@@ -125,6 +131,18 @@ func (c *customers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Authorization") != "" || (r.Method != "GET" || r.Header.Get("Origin") != "") && (len(r.Header.Values("Origin")) != 1 || r.Header.Get("Origin") != "https://localhost:8000") {
 		reject(w, 403, "origin_rejected")
 		return
+	}
+	if r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/events") {
+		parts := strings.Split(r.URL.Path, "/")
+		if len(parts) == 5 && parts[1] == "api" && parts[2] == "rooms" && uuid.MatchString(parts[3]) {
+			cookies := r.CookiesNamed(sessionCookie)
+			if len(cookies) != 1 || len(cookies[0].Value) != 64 {
+				reject(w, 401, "login_required")
+				return
+			}
+			c.subscribe(w, r, digest(cookies[0].Value), parts[3])
+			return
+		}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
@@ -179,7 +197,7 @@ func (c *customers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if (len(parts) == 4 || len(parts) == 5) && parts[0] == "api" && parts[1] == "rooms" && uuid.MatchString(parts[2]) && parts[3] == "messages" {
+	if (len(parts) == 4 || len(parts) == 5) && parts[0] == "api" && parts[1] == "rooms" && uuid.MatchString(parts[2]) && (parts[3] == "messages" || parts[3] == "read") {
 		c.messages(w, r, token, parts)
 		return
 	}

@@ -542,11 +542,45 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 				return receipts, err
 			}
 			a.steering.markProjected(req.spec.InputIDs)
+			var stream *frameStream
+			if req.spec.OutputMode == "publish_frames" {
+				stream = a.store.publicStream(reqScope.Context(), req.spec.RequestID)
+				// Stop publishing on the first protocol error. Keep draining the
+				// original response for usage evidence within its original deadline.
+				sink = func(d ModelDelta) error {
+					if stream.failure == nil {
+						stream.failure = stream.feed(d)
+					}
+					return reqScope.Err()
+				}
+			}
 			end, err := a.request(reqScope, req, sink)
 			a.steering.clearPlainInterrupt()
 			steeredInterrupt := reqScope.Reason() == TerminationSteered && scope.Reason() == TerminationNone
 			reqScope.Close()
 			proof := map[string]any{"provider": end.ProviderRequestID, "request": req.spec.RequestID, "usage": end.Usage, "finish": end.FinishReason, "state": end.State}
+			if stream != nil {
+				if err != nil && stream.failure != nil {
+					err = stream.failure
+				}
+				if err == nil && (end.State != "completed" || end.RequestID != req.spec.RequestID || end.FinishReason != "stop" || end.Call != (ToolCall{})) {
+					err = errFrame
+				}
+				if err == nil {
+					if barrier := stream.barrier(proof); barrier != nil {
+						act := barrier == errNeedTools && a.dm.Act
+						proof["act"] = act
+						failure := a.store.receipt(&modelAttempt, "succeeded", proof, &fact{Kind: "model_response", Request: end.RequestID, State: "interrupted", Message: &Message{Role: "assistant", Content: end.Text}})
+						if act && failure == nil {
+							receipts = append(receipts, end)
+							a.dm.frames = false
+							req = newRequest(newID(), runID, nil, nil)
+							continue
+						}
+						return append(receipts, end), errors.Join(barrier, failure)
+					}
+				}
+			}
 			if err != nil && !steeredInterrupt {
 				if e := a.store.receipt(&modelAttempt, "unknown", proof, nil); e != nil {
 					if reason := scope.Reason(); reason != TerminationNone {

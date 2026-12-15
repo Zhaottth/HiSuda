@@ -1,15 +1,54 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"github.com/jackc/pgx/v5"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/Zhaottth/HiSuda/internal/runtime"
 )
 
 func (c *customers) messages(w http.ResponseWriter, r *http.Request, token []byte, parts []string) {
 	var result json.RawMessage
+	if parts[3] == "read" {
+		if len(parts) != 4 || r.Method != "PUT" {
+			reject(w, 404, "not_found")
+			return
+		}
+		var in struct {
+			Version int
+			Seq     int64 `json:"last_read_seq"`
+			Cursor  string
+		}
+		if !decode(w, r, &in, "version", "last_read_seq", "cursor") {
+			return
+		}
+		if in.Version != 1 || in.Seq < 1 || in.Cursor == "" {
+			reject(w, 422, "invalid_read")
+			return
+		}
+		if err := c.db.QueryRow(r.Context(), "select app.room_feed($1,$2,$3,$4)", token, parts[2], in.Cursor, in.Seq).Scan(&result); err != nil {
+			failure(w, err)
+			return
+		}
+		reply(w, 200, result)
+		return
+	}
+	if r.Method == "GET" && len(parts) == 4 {
+		err := pgx.BeginTxFunc(r.Context(), c.db, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
+			return tx.QueryRow(r.Context(), "select app.room_feed($1,$2,null)", token, parts[2]).Scan(&result)
+		})
+		if err != nil {
+			failure(w, err)
+			return
+		}
+		reply(w, 200, result)
+		return
+	}
 	if r.Method == "GET" && len(parts) == 5 && uuid.MatchString(parts[4]) {
 		if err := c.db.QueryRow(r.Context(), "select app.read_message($1,$2,$3)", token, parts[2], parts[4]).Scan(&result); err != nil {
 			failure(w, err)
@@ -45,5 +84,127 @@ func (c *customers) messages(w http.ResponseWriter, r *http.Request, token []byt
 	case c.messagesReady <- struct{}{}:
 	default:
 	}
+	c.signalRoom(parts[2])
 	reply(w, 202, result)
+}
+
+// Hints contain no message data. Readers always re-authorize a PG batch.
+func (c *customers) signalRoom(room string) {
+	c.events.Range(func(k, v any) bool {
+		if v == room {
+			select {
+			case k.(chan struct{}) <- struct{}{}:
+			default:
+			}
+		}
+		return true
+	})
+}
+
+type visibleEvent struct {
+	ID, Event string
+	Seq       int64
+	Data      json.RawMessage
+}
+
+// Each subscription owns a small ring of committed references. Admission is
+// bounded globally. Never keep a DB connection while waiting on a socket.
+type replayWindow struct {
+	refs [32]struct {
+		id string
+		at time.Time
+	}
+	latest int64
+}
+
+func (q *replayWindow) add(e visibleEvent) bool {
+	slot := &q.refs[e.Seq%int64(len(q.refs))]
+	if slot.id == e.ID && time.Since(slot.at) < time.Minute {
+		return false
+	}
+	slot.id, slot.at = e.ID, time.Now()
+	q.latest = e.Seq
+	return true
+}
+func (c *customers) subscribe(w http.ResponseWriter, r *http.Request, token []byte, room string) {
+	marker := r.Header.Get("Last-Event-ID")
+	query := r.URL.Query().Get("last_event_id")
+	if marker == "" {
+		marker = query
+	}
+	if marker == "" || len(marker) > 128 || len(r.Header.Values("Last-Event-ID")) > 1 || query != "" && marker != query {
+		reject(w, 410, "cursor_expired")
+		return
+	}
+	select {
+	case c.streams <- struct{}{}:
+		defer func() { <-c.streams }()
+	default:
+		reject(w, 429, "subscriber_limit")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
+	defer cancel()
+	ctrl := http.NewResponseController(w)
+	flush := func(data string) bool {
+		if ctrl.SetWriteDeadline(time.Now().Add(2*time.Second)) != nil {
+			return false
+		}
+		if _, err := fmt.Fprint(w, data); err != nil {
+			return false
+		}
+		return ctrl.Flush() == nil
+	}
+	wake := make(chan struct{}, 1)
+	c.events.Store(wake, room)
+	defer c.events.Delete(wake)
+	started := false
+	var ring replayWindow
+	poll := time.NewTicker(500 * time.Millisecond)
+	defer poll.Stop()
+	heartbeat := time.NewTicker(10 * time.Second)
+	defer heartbeat.Stop()
+	for ctx.Err() == nil {
+		var page struct {
+			Events []visibleEvent
+			High   int64
+		}
+		err := c.db.QueryRow(ctx, "select app.room_feed($1,$2,$3)", token, room, marker).Scan(&page)
+		if err != nil {
+			if !started {
+				failure(w, err)
+			}
+			return
+		}
+		if !started {
+			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+			w.Header().Set("X-Accel-Buffering", "no")
+			if !flush("retry: 1000\n\n") {
+				return
+			}
+			started = true
+		}
+		for _, e := range page.Events {
+			if !ring.add(e) {
+				continue
+			}
+			if !flush(fmt.Sprintf("id: %s\nevent: %s\ndata: %s\n\n", e.ID, e.Event, e.Data)) {
+				return
+			}
+			marker = e.ID
+		}
+		if len(page.Events) > 0 && ring.latest < page.High {
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-poll.C:
+		case <-wake:
+		case <-heartbeat.C:
+			if !flush(": heartbeat\n\n") {
+				return
+			}
+		}
+	}
 }

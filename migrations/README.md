@@ -31,3 +31,7 @@ V2-06 最终 schema 11。previous、billing、identity 三种模式分别从 6b4
 ### 12 · T09.01
 
 沿用既有 messages、visible_streams、visible_events、publications 和执行及账务表，补发布复合外键和短期测试客户核权。空库与 product 模式从 5d4c660 升级，重跑零应用。结构摘要见 migrate.go。
+
+### 13 · T09.02
+
+发布 Effect 和清理事件与模型派发预绑定。原表保存段回执、空草稿、公开序号、签名重放及已读。messages 从 0718d27 升级。
