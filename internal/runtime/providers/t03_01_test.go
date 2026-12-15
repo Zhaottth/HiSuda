@@ -23,7 +23,7 @@ func (m *wireCapture) Complete(ctx context.Context, req *runtime.ModelRequest) (
 	if err != nil {
 		return runtime.ModelReply{}, err
 	}
-	b, err := json.Marshal(chatBody{Model: s.ModelRef, Messages: s.Messages, Reasoning: "low", Limit: s.OutputLimit})
+	b, err := encodeRequest(s, false)
 	m.bodies = append(m.bodies, b)
 	return runtime.ModelReply{RequestID: s.RequestID, Text: "ok", FinishReason: "stop"}, err
 }
@@ -31,6 +31,7 @@ func (m *wireCapture) Complete(ctx context.Context, req *runtime.ModelRequest) (
 func TestT0301(t *testing.T) { TestContextWire(t) }
 
 func TestContextWire(t *testing.T) {
+	t.Setenv("HISUDA_DEV_TOOLS", "")
 	const marker = "runtime_context="
 	first := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	build := func(last string, now time.Time) [][]byte {

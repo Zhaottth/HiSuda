@@ -116,3 +116,55 @@ $dev = "$env:LOCALAPPDATA\HiSuda\V2-01\hisuda-dev.ps1"
 - 完整参数示例 `{"a":-7,"b":6}`，结果为 Completed，product 为 -42。两个十进制整数均在 ±1,000,000 以内，最大乘积绝对值 10¹²，参数最多 256 字节，工具上限 100 ms 且受上级期限约束。严格拒绝额外键、重复键、非整数和非规范数字类型。只在进程内计算，无 Shell、网络、外部计费或重试。
 - 20:43:18–23 和 20:43:37–38，`go test -v -count=1 -run '^TestT0401$' ./...` 退出 0，native/schema/permit/result 均实际运行。6 次真实计算，29 个拒绝或停止用例均未进入处理函数。另注入越界结果验证拒收。审查后锁定摘要，避免同版本 schema 漂移。`go vet ./...` 及 `go test -race -count=1 -run '^(TestT0401|TestAgentBoundaries|TestContextWire)$' ./...` 退出 0。
 - 外发 0、费用 0，无供应商关联 ID。尚未验证模型选择工具和 F04 产品授权、恢复。撤销后续依赖后 `git revert <本项提交>`。T04.02 另需核对 T02.01 真实流。
+
+### T04.02 模型调用、执行和续答 · pass
+
+已核验 T02.01 的真实原生流证据与 T04.01 的计算结果，基线 `309d6618e0d5c8cfa6c782ca8e6b93d5e3b200b1`。修改 internal/runtime/{agent,tools}.go、internal/runtime/providers/{openai,t03_01_test}.go 和 README，增加 internal/runtime/t04_02_test.go 与 internal/runtime/providers/t04_02_test.go。普通问答继续使用 Chat Completions。按 [OpenAI 工具调用说明](https://developers.openai.com/api/docs/guides/function-calling) 和 §6.5，工具模式在同一供应商文件内用独立的 Responses 编解码，复用原有 ModelInterface、单次请求许可、传输和唯一 RunAgent。
+
+**本机复现**　沿用上批仓库外的 dev.toml 和受限进程密钥。旧启动脚本的验收选项和二进制未更新，以下从仓库根直接运行。仅限本机测试身份，调用会计费。
+
+```powershell
+# 在已安全注入 HISUDA_OPENAI_TEST_KEY 的专用进程内
+$cfg = Join-Path $env:LOCALAPPDATA 'HiSuda\V2-01\dev.toml'
+$env:HISUDA_DEV_TOOLS = 'multiply_integers'
+try {
+    @('Use multiply_integers exactly once for 37409 times 2153 with no preamble. Reply with just the integer, no separators.', 'Repeat your last answer exactly. Do not use any tool this time.') |
+        go run -mod=readonly ./cmd/hisuda chat --config $cfg --session
+} finally {
+    $env:HISUDA_DEV_TOOLS = $null
+}
+```
+
+- 显式启用工具时配置版本追加 `+responses-multiply-v1`。每轮最多 1 个纯工具、2 次模型请求，共用 45 秒或更短的上级期限，每次输出上限 512 token。原生 SSE 在适配器内解码，CLI 加 `--stream` 可逐片读回答。严禁并行工具，首请求由模型选择，续答禁用新调用。无换模型或重试。工具模式请求体最多 32 KiB，参数流最多 4096 字节，完整参数仍须过 256 字节的执行边界。
+- 请求、item、索引、参数增量、参数终结、item 终结和 response.completed 要一致。当前只接收可选的一项受限 reasoning 与单一调用或单条回答，其他组合报错。已接纳的调用按 session/request/call 配对一个结果。截断、错配或不完整的调用不进入历史。明确拒绝、已知失败和执行前取消都保留真实结果。store=false，显式重建请求。加密续接内容仅在紧接的续答请求使用。历史、日志和 CLI 不保留该内容。
+- 审查后增加了终态夹带错误、模型不匹配和旧续接数据检查。两种协议都用实际发送前的编码函数测试前缀。工具路径共享 788 字节，SHA-256 `446f389c56cca6f13e96ec9a28bc39d595443ca67cad1bd7cf32981fd5855ee6`，尾块标记在 797。固定历史后单独改变时区、任务版本或召回，尾块之前保持逐字节相同。22 个参数流用例、7 个文本流用例、9 个循环分支及跨轮回放均通过。异常事件和取消为本地合同测试。未在供应商侧强制截断或撤权。
+
+**真实调用**　下列每行均有 confirmed 用量。T04.02 设置 HISUDA_LIVE=T04.02 后运行 `go test -v -count=1 -run '^TestT0402$' ./...`，测试内单独启用工具。T03.01 回归使用上节的原命令。CLI 行使用上述示例。各组按表中顺序执行。
+
+| 组别 | 本地 request_id | 供应商 request_id | 输入 / 输出 | 结果 |
+|---|---|---|---:|---|
+| A | d3c68af9644a4c1f6a412b56eea5d890 | req_7b2133a649884b9383ffe8e775aa0bc9 | 293 / 26 | tool_calls |
+| A | 738ee544f7bdafbf53195c62bd8f6e76 | req_a953372111c94082960d2f6051145110 | 351 / 11 | stop |
+| B | 49f44983d44647ee17600dee1f48947c | req_55378d5f09ad4b8c87e15235ffe1d65e | 112 / 4 | stop |
+| B | 8276adf2a82f1df21be82f3cee1f521a | req_3ad3e12ed9dd4c32828f87ee6d5f9925 | 142 / 38 | stop |
+| C | 9d3f43960ed0a0eece1aeeaf2c76aee2 | req_f2f881b37b954ea6870d59593dd5ef8b | 293 / 26 | tool_calls |
+| C | b844360b5c0bd687c4e0f35c9923e422 | req_94dd3e536f7e42799ff443ba43f5007b | 351 / 11 | stream_unverified |
+| D | c9e02e4d83298f9207b17d1ed4dfd866 | req_ac78aeb74eb948248208f7c0c9e69281 | 307 / 26 | tool_calls |
+| D | b2afe258f0b8533eaa4214a519718c48 | req_743a6d6909b342d2bcfff51a998e537e | 365 / 66 | stop |
+| E | f687dc31f9041a04eb2e511b0e625d17 | req_f2100358c812458288424093b75be472 | 266 / 26 | tool_calls |
+| E | 01573ce325ce027d3a468d710468bc24 | req_108e2d7622a04bf2890cb07e5765aa0d | 322 / 7 | stop |
+| E | 62b8bec91972eefc74c2dc025cd1d033 | req_e784e4a2c10443569634386c4a61fff5 | 350 / 7 | stop |
+
+- A · 20:47:39–47，T04.02 首验 pass，退出 0，6.815 秒。`call_084d3a05b2f04f8286718495429d4a9a`，11 片参数，一对调用/结果。续答 7 片、2 次读取，状态、执行标志和乘积正确。
+- B · 20:50:56–20:51:05，T03.01 回归 pass，退出 0。新随机标签跨轮复述正确，追问 35 片、18 次读取。Chat 最终编码静态摘要与首验一致。
+- C · 20:51:04–10，T04.02 短答复验 fail，退出 1。`call_37d0ca18a3bc4f1889eb61c39152caf3`，11 片参数，续答 7 片只到达一次。拒绝把缓冲输出记成已验证的流，费用照计。运行时未降低两次读取和 1 ms 跨度判据。
+- D · 20:51:34–40，T04.02 最终 pass，退出 0，4.311 秒。改用更长的可核对回答，`call_1aa3b6be49b14ffb96d2ef92fc5c8df2`，11 片参数，唯一配对，真实计算 78293 × 61037 = 4778769841。续答 20:51:38.867–39.408，62 片、7 次读取，逐项验证 Completed、true 和 12 个乘积。未使用预制调用。
+- E · 20:51:51–58，CLI pass，退出 0。首问一次工具和一次续答，追问一次直接回答，两行均为 80541577。非流式显示下 CLI 没有记录 call_id 或缓存子项。
+- 本批两次 T03.01 共 4 请求，500 入 76 出，估算 0.007040 美元。T04.02 含 CLI 和失败复验共 9 请求，2898 入 206 出，估算 0.031424 美元。共 **13 次 OpenAI 请求，3398 入、282 出，估算 0.038464 美元**。按 [Astra 标准短文本价格](https://developers.openai.com/api/docs/models/gpt-6.3-astra) 估算未复用基线。A–D 回执的 cached_tokens 均为 0，其他请求缓存明细及实际账单未核，实际节省率未知。另查询 OpenAI 公开协议和价卡，无其他业务外发。
+
+### V2-02 回归与交接
+
+- Windows 20:50:38–47、20:52:47–52，Ubuntu 24.04 WSL2 linux/amd64 Go 1.27.5 20:50:21–26、20:52:58–20:53:02（宿主机时钟）。GOTOOLCHAIN=local、GOPROXY=off、CGO_ENABLED=1。两端 `go mod verify`、`go build -mod=readonly -o <临时输出> ./cmd/hisuda`、`go run ./cmd/hisuda --help`、`go vet ./...`、`go test -count=1 ./...`、`go test -race -count=1 ./...` 退出 0。Windows 另跑 `go test -race -count=3 -shuffle=on -run '^(TestTool.*|TestResponses.*|TestT0401|TestContextWire|TestAgentBoundaries|TestT0001|TestDevBoundaries|TestStream.*)$' ./...` 通过。T04.01 按卡再次运行通过。离线命令不含真实模型验收，真实调用单列于上。最初编写 T04.02 测试时有一次未使用 import 编译失败，补齐测试后通过。
+- 开发中外层原稿于 20:49:50 更新为 8,798 行，SHA-256 `0388121339d46d7339f55f85e9c1dfb38f7fb649806bb5eb1a5346760e8e8241`。已复核当前原稿 §25.1、§25.3、三卡、依赖行和 §27.3，要求不变。两份索引记录的摘要均早于此版。未修改蓝图、开发机脚本或既有密钥。
+- 仅本地开发域。未验 T05 在途取消、插话与追加、T06 持久化、产品身份与账务、F02/F04 整体和 §27.9.1 跨批联合验收。WSL 本批只跑离线验证。短答在单次读取下仍可能被判为流未验证。
+- 本地回退依次 `git revert <T04.02提交>`、`git revert 309d661`、`git revert 4cf6810`，清除开发开关并重新构建。未推送、部署或创建 CI。下一批 **V2-03** 从已具备 T04.02 前置的 T05.01 开始，依次 T05.02、T05.03。

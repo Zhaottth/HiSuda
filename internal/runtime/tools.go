@@ -30,6 +30,9 @@ type ToolSpec struct {
 
 type ToolCall struct {
 	ID, Name, Arguments string
+	ArgumentFragments   int `json:"-"`
+	// Provider-only opaque state for the immediate follow-up. Never history.
+	Continuation string `json:"-"`
 }
 
 type ToolCallContext struct {
