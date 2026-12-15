@@ -245,8 +245,82 @@ func (q *SteeringQueue) Watermarks() InputWatermarks {
 	return w
 }
 
+func (q *SteeringQueue) acceptFollowUp(inputID, text string) (QueuedInput, bool, error) {
+	if err := validateInputText(text); err != nil {
+		return QueuedInput{}, false, err
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if inputID != "" {
+		if prev, ok := q.seen[inputID]; ok {
+			if prev.Text != text {
+				return QueuedInput{}, false, &ModelError{"input_id_conflict"}
+			}
+			return prev, true, nil
+		}
+	}
+	if len(q.receivedOrder) >= maxTurns {
+		return QueuedInput{}, false, &ModelError{"turn_limit_exceeded"}
+	}
+	if inputID == "" {
+		inputID = newID() + "/input"
+	}
+	q.nextSeq++
+	item := QueuedInput{ID: inputID, Seq: q.nextSeq, Text: text}
+	q.seen[item.ID] = item
+	q.receivedOrder = append(q.receivedOrder, item)
+	return item, false, nil
+}
+
+// FollowUpQueue holds deferred inputs that wait for a natural stopping point
+// of the active work. Unlike SteeringQueue, enqueuing a follow-up never
+// interrupts an in-flight plain-text stream or skips an undispatched tool.
+type FollowUpQueue struct {
+	mu      sync.Mutex
+	ledger  *SteeringQueue
+	pending []QueuedInput
+}
+
+func newFollowUpQueue(ledger *SteeringQueue) *FollowUpQueue {
+	return &FollowUpQueue{ledger: ledger}
+}
+
+func (f *FollowUpQueue) Enqueue(inputID, text string) (QueuedInput, bool, error) {
+	item, dup, err := f.ledger.acceptFollowUp(inputID, text)
+	if err != nil || dup {
+		return item, dup, err
+	}
+	f.mu.Lock()
+	f.pending = append(f.pending, item)
+	f.mu.Unlock()
+	return item, false, nil
+}
+
+func (f *FollowUpQueue) Pending() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.pending)
+}
+
+func (f *FollowUpQueue) pop() (QueuedInput, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.pending) == 0 {
+		return QueuedInput{}, false
+	}
+	item := f.pending[0]
+	f.pending = f.pending[1:]
+	return item, true
+}
+
+func (f *FollowUpQueue) requeueFront(item QueuedInput) {
+	f.mu.Lock()
+	f.pending = append([]QueuedInput{item}, f.pending...)
+	f.mu.Unlock()
+}
+
 // AgentState has one owner, the session's synchronous RunAgent caller.
-// Steering inputs may arrive concurrently through SteeringQueue.
+// Steering and follow-up inputs may arrive concurrently through their queues.
 type AgentState struct {
 	model           ModelInterface
 	sessionID       string
@@ -254,6 +328,7 @@ type AgentState struct {
 	toolsEnabled    bool
 	toolCancelGrace time.Duration
 	steering        *SteeringQueue
+	followUps       *FollowUpQueue
 	mu              sync.Mutex
 	history         []Entry
 	historyInputs   map[string]bool
@@ -262,10 +337,12 @@ type AgentState struct {
 
 func NewAgent(model ModelInterface) *AgentState {
 	tool := registerMultiply()
+	steering := newSteeringQueue()
 	return &AgentState{
 		model: model, sessionID: newID(), tool: tool,
 		toolsEnabled:  os.Getenv("HISUDA_DEV_TOOLS") == tool.spec.Name,
-		steering:      newSteeringQueue(),
+		steering:      steering,
+		followUps:     newFollowUpQueue(steering),
 		historyInputs: make(map[string]bool),
 	}
 }
@@ -274,6 +351,12 @@ func (a *AgentState) Steering() *SteeringQueue { return a.steering }
 
 func (a *AgentState) Steer(inputID, text string) (QueuedInput, bool, error) {
 	return a.steering.Enqueue(inputID, text)
+}
+
+func (a *AgentState) FollowUps() *FollowUpQueue { return a.followUps }
+
+func (a *AgentState) FollowUp(inputID, text string) (QueuedInput, bool, error) {
+	return a.followUps.Enqueue(inputID, text)
 }
 
 func (a *AgentState) Watermarks() InputWatermarks {
@@ -389,165 +472,193 @@ func (a *AgentState) RunAgent(ctx context.Context, text string, data TurnContext
 	answerOnly := false
 	toolsUsed := 0
 	toolBudget := 1
+	// Outer loop continues queued follow-up work only after the inner loop
+	// reaches a natural stopping point. Cancellation or error exits immediately
+	// without restarting the canceled request or dequeuing follow-ups.
 	for {
-		if err := scope.Err(); err != nil {
-			return receipts, err
-		}
-		if len(receipts) >= maxTurnRequests {
-			return receipts, &ModelError{"request_limit_exceeded"}
-		}
-		if a.drainSteering() > 0 {
-			// New steering input supersedes any pending post-tool continuation.
-			continuation = ""
-			answerOnly = false
-			if toolsUsed > 0 && toolBudget < maxTurnTools {
-				toolBudget = min(toolsUsed+1, maxTurnTools)
+		for {
+			if err := scope.Err(); err != nil {
+				return receipts, err
 			}
-		}
-		req.spec.Deadline = deadline
-		if err := a.project(req, data); err != nil {
-			return receipts, err
-		}
-		if answerOnly {
-			req.spec.OutputMode = "tool_result_answer"
-			if continuation != "" && len(req.spec.Messages) >= 2 && req.spec.Messages[len(req.spec.Messages)-2].Call.ID != "" {
-				req.spec.Messages[len(req.spec.Messages)-2].Call.Continuation = continuation
+			if len(receipts) >= maxTurnRequests {
+				return receipts, &ModelError{"request_limit_exceeded"}
 			}
-		}
-		pinned := a.tool.spec
-		reqScope := scope.Child(deadline)
-		plainInterruptible := !a.toolsEnabled || answerOnly
-		if plainInterruptible {
-			if !a.steering.armPlainInterrupt(func() { reqScope.Cancel(TerminationSteered) }) {
-				reqScope.Close()
-				req = newRequest(newID(), runID, nil, nil)
-				continue
-			}
-		}
-		var partial strings.Builder
-		var textArmed bool
-		var sink func(ModelDelta) error
-		if emit != nil {
-			sink = func(d ModelDelta) error {
-				if err := reqScope.Err(); err != nil {
-					return err
-				}
-				// In tool-capable mode, arm plain-text interruption only once
-				// actual assistant text deltas begin (never during tool args).
-				if !plainInterruptible && !textArmed {
-					textArmed = true
-					if !a.steering.armPlainInterrupt(func() { reqScope.Cancel(TerminationSteered) }) {
-						reqScope.Cancel(TerminationSteered)
-						return reqScope.Err()
-					}
-				}
-				partial.WriteString(d.Text)
-				if err := emit(d); err != nil {
-					return err
-				}
-				return reqScope.Err()
-			}
-		}
-		a.steering.markProjected(req.spec.InputIDs)
-		end, err := a.request(reqScope, req, sink)
-		a.steering.clearPlainInterrupt()
-		steeredInterrupt := reqScope.Reason() == TerminationSteered && scope.Reason() == TerminationNone
-		reqScope.Close()
-		continuation = end.Call.Continuation
-		end.Call.Continuation = ""
-		if err != nil {
-			if steeredInterrupt {
-				end.State = "interrupted"
-				end.Termination = TerminationSteered
-				if partial.Len() > 0 {
-					end.Text = partial.String()
-					a.appendEntry(Entry{RequestID: end.RequestID, Interrupted: true, Message: Message{Role: "assistant", Content: end.Text}})
-				} else {
-					end.Text = ""
-					end.Fragments = 0
-				}
-				receipts = append(receipts, end)
-				continuation = ""
-				answerOnly = false
-				req = newRequest(newID(), runID, nil, nil)
-				continue
-			}
-			if reason := scope.Reason(); reason != TerminationNone {
-				end.State = "canceled"
-				end.Termination = reason
-				err = terminationErr(reason, err)
-			} else if reason := TerminationReasonOf(err); reason != TerminationNone {
-				end.Termination = reason
-			}
-			receipts = append(receipts, end)
-			return receipts, err
-		}
-		if end.RequestID != req.spec.RequestID || end.State != "completed" {
-			receipts = append(receipts, end)
-			return receipts, &ModelError{"invalid_response"}
-		}
-		if end.FinishReason == "stop" && end.Call == (ToolCall{}) && strings.TrimSpace(end.Text) != "" {
-			if reason := scope.Reason(); reason != TerminationNone {
-				end.State = "canceled"
-				end.Termination = reason
-				receipts = append(receipts, end)
-				return receipts, terminationErr(reason, nil)
-			}
-			// Normal terminal reply already completed before steering could
-			// abort it: never roll back; adopt any newly arrived steering next.
-			receipts = append(receipts, end)
-			a.appendEntry(Entry{RequestID: end.RequestID, Message: Message{Role: "assistant", Content: end.Text}})
-			a.steering.markProcessed(req.spec.InputIDs)
-			if a.steering.Pending() > 0 {
+			if a.drainSteering() > 0 {
+				// New steering input supersedes any pending post-tool continuation.
 				continuation = ""
 				answerOnly = false
 				if toolsUsed > 0 && toolBudget < maxTurnTools {
 					toolBudget = min(toolsUsed+1, maxTurnTools)
 				}
+			}
+			req.spec.Deadline = deadline
+			if err := a.project(req, data); err != nil {
+				return receipts, err
+			}
+			if answerOnly {
+				req.spec.OutputMode = "tool_result_answer"
+				if continuation != "" && len(req.spec.Messages) >= 2 && req.spec.Messages[len(req.spec.Messages)-2].Call.ID != "" {
+					req.spec.Messages[len(req.spec.Messages)-2].Call.Continuation = continuation
+				}
+			}
+			pinned := a.tool.spec
+			// Inherit scope's single deadline timer directly so reqScope only
+			// adds per-request steering cancellation without a competing timer.
+			reqScope := scope.Child(time.Time{})
+			plainInterruptible := !a.toolsEnabled || answerOnly
+			if plainInterruptible {
+				if !a.steering.armPlainInterrupt(func() { reqScope.Cancel(TerminationSteered) }) {
+					reqScope.Close()
+					req = newRequest(newID(), runID, nil, nil)
+					continue
+				}
+			}
+			var partial strings.Builder
+			var textArmed bool
+			var sink func(ModelDelta) error
+			if emit != nil {
+				sink = func(d ModelDelta) error {
+					if err := reqScope.Err(); err != nil {
+						return err
+					}
+					// In tool-capable mode, arm plain-text interruption only once
+					// actual assistant text deltas begin (never during tool args).
+					if !plainInterruptible && !textArmed {
+						textArmed = true
+						if !a.steering.armPlainInterrupt(func() { reqScope.Cancel(TerminationSteered) }) {
+							reqScope.Cancel(TerminationSteered)
+							return reqScope.Err()
+						}
+					}
+					partial.WriteString(d.Text)
+					if err := emit(d); err != nil {
+						return err
+					}
+					return reqScope.Err()
+				}
+			}
+			a.steering.markProjected(req.spec.InputIDs)
+			end, err := a.request(reqScope, req, sink)
+			a.steering.clearPlainInterrupt()
+			steeredInterrupt := reqScope.Reason() == TerminationSteered && scope.Reason() == TerminationNone
+			reqScope.Close()
+			continuation = end.Call.Continuation
+			end.Call.Continuation = ""
+			if err != nil {
+				if steeredInterrupt {
+					end.State = "interrupted"
+					end.Termination = TerminationSteered
+					if partial.Len() > 0 {
+						end.Text = partial.String()
+						a.appendEntry(Entry{RequestID: end.RequestID, Interrupted: true, Message: Message{Role: "assistant", Content: end.Text}})
+					} else {
+						end.Text = ""
+						end.Fragments = 0
+					}
+					receipts = append(receipts, end)
+					continuation = ""
+					answerOnly = false
+					req = newRequest(newID(), runID, nil, nil)
+					continue
+				}
+				if reason := scope.Reason(); reason != TerminationNone {
+					end.State = "canceled"
+					end.Termination = reason
+					err = terminationErr(reason, err)
+				} else if reason := TerminationReasonOf(err); reason != TerminationNone {
+					end.Termination = reason
+					err = terminationErr(reason, err)
+				}
+				receipts = append(receipts, end)
+				return receipts, err
+			}
+			if end.RequestID != req.spec.RequestID || end.State != "completed" {
+				receipts = append(receipts, end)
+				return receipts, &ModelError{"invalid_response"}
+			}
+			if end.FinishReason == "stop" && end.Call == (ToolCall{}) && strings.TrimSpace(end.Text) != "" {
+				if reason := scope.Reason(); reason != TerminationNone {
+					end.State = "canceled"
+					end.Termination = reason
+					receipts = append(receipts, end)
+					return receipts, terminationErr(reason, nil)
+				}
+				// Normal terminal reply already completed before steering could
+				// abort it: never roll back; adopt any newly arrived steering next.
+				receipts = append(receipts, end)
+				a.appendEntry(Entry{RequestID: end.RequestID, Message: Message{Role: "assistant", Content: end.Text}})
+				a.steering.markProcessed(req.spec.InputIDs)
+				if a.steering.Pending() > 0 {
+					continuation = ""
+					answerOnly = false
+					if toolsUsed > 0 && toolBudget < maxTurnTools {
+						toolBudget = min(toolsUsed+1, maxTurnTools)
+					}
+					req = newRequest(newID(), runID, nil, nil)
+					continue
+				}
+				break
+			}
+			receipts = append(receipts, end)
+			if end.FinishReason != "tool_calls" || !a.toolsEnabled || end.Text != "" ||
+				!validCall(end.Call) {
+				return receipts, &ModelError{"invalid_response"}
+			}
+			if toolsUsed >= toolBudget {
+				return receipts, &ModelError{"tool_limit_exceeded"}
+			}
+			// Pre-dispatch safe point: if steering arrived before the tool was
+			// dispatched, skip the undispatched call with a paired result and let
+			// the model re-evaluate under the updated constraints (§6.9.1/§6.9.2).
+			if scope.Reason() == TerminationNone && a.steering.Pending() > 0 {
+				skipped := ToolOutcome{Status: "KnownFailure", Code: "skipped"}
+				body, _ := json.Marshal(skipped)
+				a.appendEntry(
+					Entry{RequestID: end.RequestID, Message: Message{Role: "assistant", Call: end.Call}},
+					Entry{RequestID: end.RequestID, Message: Message{Role: "tool", ToolCallID: end.Call.ID, Content: string(body)}},
+				)
+				toolsUsed++
+				if toolBudget < maxTurnTools {
+					toolBudget = min(toolsUsed+1, maxTurnTools)
+				}
+				continuation = ""
+				answerOnly = false
 				req = newRequest(newID(), runID, nil, nil)
 				continue
 			}
-			return receipts, nil
-		}
-		receipts = append(receipts, end)
-		if end.FinishReason != "tool_calls" || !a.toolsEnabled || end.Text != "" ||
-			!validCall(end.Call) {
-			return receipts, &ModelError{"invalid_response"}
-		}
-		if toolsUsed >= toolBudget {
-			return receipts, &ModelError{"tool_limit_exceeded"}
-		}
-		// Pre-dispatch safe point: if steering arrived before the tool was
-		// dispatched, skip the undispatched call with a paired result and let
-		// the model re-evaluate under the updated constraints (§6.9.1/§6.9.2).
-		if scope.Reason() == TerminationNone && a.steering.Pending() > 0 {
-			skipped := ToolOutcome{Status: "KnownFailure", Code: "skipped"}
-			body, _ := json.Marshal(skipped)
+			// Tool execution is NOT interruptible by normal steering; only explicit
+			// cancellation, timeout, or revocation cancels scope.Context().
+			result := a.executeTool(scope.Context(), runID, end.RequestID, pinned, end.Call)
+			body, _ := json.Marshal(result)
 			a.appendEntry(
 				Entry{RequestID: end.RequestID, Message: Message{Role: "assistant", Call: end.Call}},
 				Entry{RequestID: end.RequestID, Message: Message{Role: "tool", ToolCallID: end.Call.ID, Content: string(body)}},
 			)
 			toolsUsed++
-			if toolBudget < maxTurnTools {
-				toolBudget = min(toolsUsed+1, maxTurnTools)
+			answerOnly = true
+			if err := scope.Err(); err != nil {
+				return receipts, err
 			}
-			continuation = ""
-			answerOnly = false
 			req = newRequest(newID(), runID, nil, nil)
-			continue
 		}
-		// Tool execution is NOT interruptible by normal steering; only explicit
-		// cancellation, timeout, or revocation cancels scope.Context().
-		result := a.executeTool(scope.Context(), runID, end.RequestID, pinned, end.Call)
-		body, _ := json.Marshal(result)
-		a.appendEntry(
-			Entry{RequestID: end.RequestID, Message: Message{Role: "assistant", Call: end.Call}},
-			Entry{RequestID: end.RequestID, Message: Message{Role: "tool", ToolCallID: end.Call.ID, Content: string(body)}},
-		)
-		toolsUsed++
-		answerOnly = true
+		// Natural stopping point reached: check scope and budget before taking
+		// the next queued follow-up item on the same AgentState and RunID.
 		if err := scope.Err(); err != nil {
 			return receipts, err
+		}
+		next, ok := a.followUps.pop()
+		if !ok {
+			return receipts, nil
+		}
+		if len(receipts) >= maxTurnRequests {
+			a.followUps.requeueFront(next)
+			return receipts, &ModelError{"request_limit_exceeded"}
+		}
+		a.appendInput(next)
+		continuation = ""
+		answerOnly = false
+		if toolsUsed < maxTurnTools {
+			toolBudget = min(toolsUsed+1, maxTurnTools)
 		}
 		req = newRequest(newID(), runID, nil, nil)
 	}

@@ -13,10 +13,26 @@ import (
 // Chat reads one line by default. Charging for further lines requires explicit
 // session mode. Keep interrupt handling scoped to active work, not idle stdin.
 func Chat(in io.Reader, out, errOut io.Writer, model ModelInterface, stream, session bool) int {
+	return ChatWithContext(context.Background(), in, out, errOut, model, stream, session)
+}
+
+// ChatWithContext drives the minimal CLI loop with an explicit cancellation
+// context. Cancellation terminates the loop without starting queued lines.
+func ChatWithContext(parent context.Context, in io.Reader, out, errOut io.Writer, model ModelInterface, stream, session bool) int {
+	if parent == nil {
+		parent = context.Background()
+	}
 	agent := NewAgent(model)
+	var lastItem string
 	var emit func(ModelDelta) error
 	if stream {
 		emit = func(d ModelDelta) error {
+			if lastItem != "" && d.ItemID != lastItem {
+				if _, err := io.WriteString(out, "\n"); err != nil {
+					return err
+				}
+			}
+			lastItem = d.ItemID
 			_, err := io.WriteString(out, d.Text)
 			return err
 		}
@@ -29,13 +45,23 @@ func Chat(in io.Reader, out, errOut io.Writer, model ModelInterface, stream, ses
 		if scan.Err() != nil {
 			break
 		}
+		if err := parent.Err(); err != nil {
+			fmt.Fprintln(errOut, err)
+			return 1
+		}
 		read = true
-		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+		lastItem = ""
+		ctx, cancel := signal.NotifyContext(parent, os.Interrupt)
 		ends, err := agent.RunAgent(ctx, scan.Text(), TurnContext{}, emit)
 		cancel()
 		for _, end := range ends {
 			if stream {
 				fmt.Fprintf(errOut, "state=%s fragments=%d reads=%d first=%s last=%s ", end.State, end.Fragments, end.TextReads, end.First.Format(time.RFC3339Nano), end.Last.Format(time.RFC3339Nano))
+			} else if end.State != "" && end.State != "completed" {
+				fmt.Fprintf(errOut, "state=%s ", end.State)
+			}
+			if end.Termination != TerminationNone {
+				fmt.Fprintf(errOut, "termination=%s ", end.Termination)
 			}
 			fmt.Fprintf(errOut, "request_id=%s provider_request_id=%s completion_id=%s model=%s finish=%s usage=%s",
 				end.RequestID, end.ProviderRequestID, end.CompletionID, end.Model, end.FinishReason, end.Usage.State)
@@ -49,18 +75,25 @@ func Chat(in io.Reader, out, errOut io.Writer, model ModelInterface, stream, ses
 				fmt.Fprintln(out)
 			}
 			fmt.Fprintln(errOut, err)
-			if len(ends) == 0 {
+			if len(ends) == 0 && TerminationReasonOf(err) == TerminationNone {
 				return 2
 			}
 			return 1
 		}
-		answer := ""
-		if !stream {
-			answer = ends[len(ends)-1].Text
-		}
-		if _, err := fmt.Fprintln(out, answer); err != nil {
-			fmt.Fprintln(errOut, "sink_error")
-			return 1
+		if stream {
+			if _, err := fmt.Fprintln(out); err != nil {
+				fmt.Fprintln(errOut, "sink_error")
+				return 1
+			}
+		} else {
+			for _, end := range ends {
+				if end.State == "completed" && end.FinishReason == "stop" {
+					if _, err := fmt.Fprintln(out, end.Text); err != nil {
+						fmt.Fprintln(errOut, "sink_error")
+						return 1
+					}
+				}
+			}
 		}
 		if !session {
 			return 0

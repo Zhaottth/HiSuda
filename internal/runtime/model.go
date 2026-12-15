@@ -117,10 +117,14 @@ func NewCancellationScope(parent context.Context, deadline time.Time) *Cancellat
 	dctx := parent
 	dcancel := func() {}
 	if !deadline.IsZero() {
-		dctx, dcancel = context.WithDeadlineCause(parent, deadline, &TerminationError{
-			Reason: TerminationTimeout,
-			Err:    context.DeadlineExceeded,
-		})
+		// Never install a competing duplicate timer when parent already has
+		// an equal or earlier deadline.
+		if pd, ok := parent.Deadline(); !ok || deadline.Before(pd) {
+			dctx, dcancel = context.WithDeadlineCause(parent, deadline, &TerminationError{
+				Reason: TerminationTimeout,
+				Err:    context.DeadlineExceeded,
+			})
+		}
 	}
 	ctx, cancel := context.WithCancelCause(dctx)
 	eff, _ := ctx.Deadline()

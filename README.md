@@ -1,5 +1,7 @@
 # hisuda
 
+> **当前交付进度**：`V2-01`（T00.01–T02.01）`pass` · `V2-02`（T03.01–T04.02）`pass` · `V2-03`（T05.01–T05.03）`pass` · **下一批次：`V2-04`**（`T06.01 → T06.02 → T06.03`）。请勿从零重做已通过批次，详见 [AGENTS.md](AGENTS.md) 与下方各批记录。
+
 仅供本地开发。唯一命令入口是 `cmd/hisuda`。在仓库根目录用 PowerShell 运行，锁定本机 Go 1.27.5，不隐式下载工具链。
 
 ```powershell
@@ -190,3 +192,27 @@ try {
   - 请求 1（中止旧流）：本地 `918e29d06c131f8df7205b598dd4097f` / 供应商 `req_959aef2bf90c4ce58128b1879b923543`（`chatcmpl-EvMgo2NGzF53GJFhw21plpBufG6Wy`），收到 2 片增量后由插话立即中断，`state=interrupted termination=steered usage=unknown`，插话后 0 泄漏增量。
   - 请求 2（采纳插话重答）：本地 `2107b1989c699452c42b545d179ff21f` / 供应商 `req_bb6d4c0e08b6429e86268b596b8fe6eb`（`chatcmpl-EvMgr1Jukx6gU6HF4K076kH0JpC18`），`state=completed finish=stop`，45 片、19 次读取，准确输出 15 次 `PINEAPPLE`，用量 `130 入 / 48 出`（`cached_tokens=0`），按 Astra 短文本单价估算约 0.002960 美元（请求 1 中止用量 `unknown`，实际以供应商账单为准）。历史含原问、中断半截、插话与最终答复，水位 `received=2/projected=2/processed=2/pending=0`。
 - 审查修复了无效输入时提前 drain 队列及未输出首片时碎片计数偏差两处边界。`go vet ./...` 与 `go test -race -count=1 ./...` 退出 0。未验证后台子代理保护（T11）、PG 交接/重启（T06–T07）及公开分帧发布联测（T09.02–03）。回退用 `git revert <T05.02提交>`；下一项 `T05.03` 前置已满足。
+
+### T05.03 自然停点追加与最小 Agent 验收 · pass
+
+- 已核验前置 `T05.02〔all〕`（`8fdefb6`）。修改 `internal/runtime/{agent,main}.go`（及跨平台复验发现同期限双计时器竞态后最小修复 `internal/runtime/model.go`）、`AGENTS.md` 与本说明，新增 `internal/runtime/t05_03_test.go`。
+- 进程内实现 `FollowUpQueue`（与 `SteeringQueue` 共用单会话输入序号与去重/冲突账本），`RunAgent` 拆清内层工具/插话循环与自然停点外层 follow-up 续行：追加消息绝不打断纯文本流或跳过未派发工具；仅在自然完成且无待处理插话时按 FIFO 逐条取出并沿同一 `AgentState`/`RunID` 续行；显式取消、超时或撤权立即退出，绝不自动重启旧请求或取出队列中的 follow-up；总请求上限（8）或共享期限到达时将未执行的 follow-up 放回队首而不静默丢弃。`ChatWithContext` 支持带取消上下文的会话循环、多回答输出与 `termination=` 观测字段，取消后不继续读取后续行。
+- **最新拆分蓝图回查（21:20 更新，SHA-256 `5f637f3bb4bf09de7b3c06d84b046378c7e38c4c13c65a0bfa8ad80b25fe5691`，8,864 行）**：对照 `hisuda_v2/00_START_HERE.md` V2-03 续开发说明、`02_Tasks_T00-T08.md`、`§10.3.1` 与 `§27.9.3` 逐项复核 `V2-01`（T00.01–T02.01）与 `V2-02`（T03.01–T04.02）：静态前缀与动态尾块分离（306 / 788 字节稳定摘要）、同配置下 `multiply_integers` 工具 schema 与参数顺序确定性编码、`tool_choice="auto"` 支持直接回答且不强制调用工具，均无实际代码缺口，未作多余改动。
+- 2026-12-15 21:27:05–21:27:13 +08:00，`HISUDA_LIVE=T05.03`，`go test -v -count=1 -run '^TestT0503$' ./...` 退出 0，6 组离线合同测试与真实 OpenAI `live_followup_after_tool_stream` 全部通过（共 3 请求，7.27 秒，全部 `completed` 且 `confirmed`）：
+
+| 请求 | 本地 request_id | 供应商 request_id | 输入 / 输出 | 观测 |
+|---|---|---|---:|---|
+| 1（工具调用） | 1842cf7bef482314f5923e54792e6f39 | req_4f5daecc890741dfbbcb4b7dca70b1ee | 282 / 25 | `tool_calls`，`call_8c9ff627154f433a94ab5110f97d01dc`，原生实算 `12345 × 678 = 8369910` |
+| 2（流式续答） | 1cdaed622d709d1fc15e43af982cad98 | req_45030208479e44c6a4909edde4854577 | 338 / 43 | `stop`，首片期间入队 `live-fu-1` 未打断，39 片 / 7 次读取，10 次 `8369910` |
+| 3（自然停点追加） | 942faa2d7c2458f36cbfa84b6b7afc76 | req_e198b2a905744e7694349e12ecc10790 | 412 / 28 | `stop`，同工具前缀下零强制调用直接流答，24 片 / 5 次读取，12 次 `PARIS` |
+
+- `T05.03` 3 请求合计 `1032 入 / 96 出`（`cached_tokens=0`），按 Astra 短文本标准价估算约 0.012096 美元。历史 6 条（零 `Interrupted`），水位 `received=2/projected=2/processed=2/pending=0`。
+
+### V2-03 回归、跨平台修复与交接
+
+- **WSL2 跨平台实测捕获并修复的竞态问题**：首次在 Ubuntu 24.04 WSL2（高精度 Linux 计时器）运行全套测试时，`TestT0501/in_flight_timeout` 与 `TestT0503/request_limit_and_shared_deadline_bound_followups` 暴露出 `reqScope := scope.Child(deadline)` 与外层 `scope` 持有相同到期时间戳的两个独立 timer 竞态触发。最小修复：`NewCancellationScope` 仅在目标期限严格早于父期限时安装新 timer，且 `RunAgent` 令 `reqScope` 直接继承 `scope` 的单一期限 timer（`scope.Child(time.Time{})`）并统一包装 `TerminationError`。
+- **修复后真实回归**：2026-12-15 21:29:47–21:29:52 +08:00，`HISUDA_LIVE=T05.01` 复跑 `TestT0501` 通过（4.48 秒）：`live_user_cancel` 本地 `11d2571db7a3803842795144ea087a37` / 供应商 `req_153c69ee49614429aab7cfabce0210e7`（`chatcmpl-EvMu6E0FfzKV3Yl03R03DnZlBDr9g`，2 片中止，3.532 秒，`usage=unknown`）；`live_timeout` 本地 `454242195e67e713fba5f34ca3b58929`（900.2 ms，`termination=timeout`，`usage=unknown`）。
+- **双端离线全量回归**：Windows amd64 Go 1.27.5（21:28:58–21:29:03，LLVM-MinGW clang `CGO_ENABLED=1`）与 Ubuntu 24.04 WSL2 linux/amd64 Go 1.27.5（21:29:31–21:29:35，GCC 13.3.0 `CGO_ENABLED=1`），均在 `GOTOOLCHAIN=local`、`GOPROXY=off` 下执行 `go version`、`go mod verify`、`go build -mod=readonly -o <临时输出> ./cmd/hisuda`、`--help`、`--version`、`go vet ./...`、`go test -count=1 ./...` 及 `go test -race -count=3 -shuffle=on ./...`，全部退出 0。
+- **本批外部调用与费用汇总**：共 **9 次真实 OpenAI 请求**（T05.01 初验 2 次 + T05.02 2 次 + T05.03 3 次 + T05.01 修后复验 2 次）。其中 4 次完成请求回传 `confirmed` 用量合计 **1,162 入 / 144 出**，按 Astra 短文本单价（输入 8 美元/百万、输出 40 美元/百万）估算 **0.015056 美元**（`cached_tokens=0`）；其余 5 次在流完成前中止或超时，用量均为 `unknown`，实际扣费以供应商账单为准。无其他外部调用。
+- **未验证范围**：尚未接入 PostgreSQL 持久化（T06）、持久 Run/Event/Effect/租约与重启恢复（T07）、产品授权/预算/公开消息发布（T08–T09）、后台子代理保护（T11）及多端联测（§27.9.1/§27.9.3 其余项）；WSL2 本批仅运行离线构建与竞态测试。
+- **回退与下一步**：本地按依赖逆序 `git revert <T05.03提交>`、`git revert 8fdefb6`、`git revert 2ef6585`（并视需要撤销 `0b27b41`）。最小 Go Agent 闭环（T00–T05）已全部实测通过，未推送、未部署、未创建 CI。下一批 **V2-04** 从 `T06.01` 开始，依次 `T06.01 → T06.02 → T06.03`（按最新索引在 `T06.02` 核对 Session 与房间字段）。
