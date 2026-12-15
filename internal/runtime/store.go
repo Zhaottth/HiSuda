@@ -3,13 +3,16 @@ package runtime
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pelletier/go-toml/v2"
 	"io"
 	"os"
+	"sync"
 	"time"
 )
 
@@ -96,4 +99,175 @@ func (d *Database) Connection(role string) (*pgxpool.Config, error) {
 		return nil
 	}
 	return c, nil
+}
+
+// One pinned physical connection owns the local writer lock. A failed write
+// poisons this view until a new connection reloads committed facts.
+type historyStore struct {
+	pool            *pgxpool.Pool
+	conn            *pgxpool.Conn
+	mu              sync.Mutex
+	epoch, revision int64
+	failed          bool
+}
+
+var errInputReplay = errors.New("input_replayed")
+
+type fact struct {
+	Kind    string   `json:"kind"`
+	Input   string   `json:"input,omitempty"`
+	Mode    string   `json:"mode,omitempty"`
+	Request string   `json:"request,omitempty"`
+	Call    string   `json:"call,omitempty"`
+	State   string   `json:"state,omitempty"`
+	Inputs  []string `json:"inputs,omitempty"`
+	Message *Message `json:"message,omitempty"`
+}
+
+func (f fact) key() string {
+	if f.Kind == "user_input" {
+		return "input/" + f.Input
+	}
+	return f.Kind + "/" + f.Request + "/" + f.Call
+}
+func (s *historyStore) close() {
+	if s.conn != nil {
+		s.conn.Release()
+	}
+	s.pool.Close()
+}
+func openAgent(ctx context.Context, d *Database, model ModelInterface) (*AgentState, error) {
+	c, e := d.Connection("hisuda_runtime")
+	if e != nil {
+		return nil, e
+	}
+	p, e := pgxpool.NewWithConfig(ctx, c)
+	if e != nil {
+		return nil, errors.New("history_pool")
+	}
+	s := &historyStore{pool: p}
+	a := NewAgent(model)
+	s.conn, e = p.Acquire(ctx)
+	if e == nil {
+		e = s.conn.QueryRow(ctx, "select * from run.open_main()").Scan(&a.sessionID, &s.epoch, &s.revision)
+	}
+	if e != nil {
+		s.close()
+		return nil, dbFailure("open_main", e)
+	}
+	if e = s.load(ctx, a); e != nil {
+		s.close()
+		return nil, e
+	}
+	a.store = s
+	a.steering.store = s
+	return a, nil
+}
+func dbFailure(op string, e error) error {
+	var pg *pgconn.PgError
+	if errors.As(e, &pg) {
+		return fmt.Errorf("%s: SQLSTATE %s", op, pg.Code)
+	}
+	return fmt.Errorf("%s: connection_or_commit_unknown", op)
+}
+func (s *historyStore) append(ctx context.Context, f fact) (bool, error) {
+	if s == nil {
+		return false, nil
+	}
+	payload, e := json.Marshal(f)
+	if e != nil {
+		return false, errors.New("invalid_history_body")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failed {
+		return false, errors.New("history_reload_required")
+	}
+	var rev int64
+	var replay bool
+	// A single statement is the entire transaction. Scan includes command completion.
+	e = s.conn.QueryRow(ctx, "select * from run.append_history($1,$2,$3,$4)", s.epoch, s.revision, f.key(), payload).Scan(&rev, &replay)
+	if e != nil {
+		s.failed = true
+		return false, dbFailure("append_history", e)
+	}
+	if !replay {
+		s.revision = rev
+	}
+	return replay, nil
+}
+func (s *historyStore) record(f fact) error {
+	if s == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	replay, e := s.append(ctx, f)
+	if e != nil {
+		return e
+	}
+	if replay {
+		return errors.New("history_already_committed")
+	}
+	return nil
+}
+func (s *historyStore) load(ctx context.Context, a *AgentState) error {
+	rows, e := s.conn.Query(ctx, "select * from run.read_main()")
+	if e != nil {
+		return dbFailure("read_main", e)
+	}
+	defer rows.Close()
+	var seq, head int64
+	var watermarks []byte
+	for rows.Next() {
+		var n, parent int64
+		var key string
+		var data []byte
+		var valid bool
+		var f fact
+		if e = rows.Scan(&n, &parent, &key, &data, &valid, &watermarks, &head); e != nil {
+			return dbFailure("history_row", e)
+		}
+		seq++
+		if !valid || seq != n || parent >= n || json.Unmarshal(data, &f) != nil || f.key() != key {
+			return errors.New("history_corrupt")
+		}
+		if f.Kind == "control" {
+			continue
+		}
+		if f.Message == nil {
+			return errors.New("history_message_missing")
+		}
+		if f.Kind == "user_input" {
+			item, _, err := a.steering.Enqueue(f.Input, f.Message.Content)
+			if err != nil {
+				return err
+			}
+			a.steering.drain()
+			a.appendInput(item)
+		} else {
+			a.appendEntry(Entry{RequestID: f.Request, Message: *f.Message, Interrupted: f.State == "interrupted"})
+		}
+	}
+	if rows.Err() != nil {
+		return dbFailure("history_read", rows.Err())
+	}
+	if seq+1 != s.revision {
+		return errors.New("history_head_mismatch")
+	}
+	if seq > 0 {
+		var w struct {
+			Received             int
+			Projected, Processed []string
+		}
+		if head != seq+1 || json.Unmarshal(watermarks, &w) != nil || w.Received != len(a.steering.seen) {
+			return errors.New("history_watermark_invalid")
+		}
+		a.steering.markProjected(w.Projected)
+		a.steering.markProcessed(w.Processed)
+		if len(a.Watermarks().PendingIDs) > 0 {
+			return errors.New("pending_input_requires_recovery")
+		}
+	}
+	return nil
 }

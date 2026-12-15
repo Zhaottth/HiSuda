@@ -159,12 +159,7 @@ func call(parent context.Context, req *runtime.ModelRequest, emit func(runtime.M
 	r.RequestID, r.Model = s.RequestID, s.ModelRef
 	ctx, cancel := context.WithDeadline(parent, s.Deadline)
 	defer cancel()
-	defer func() {
-		if ctx.Err() != nil {
-			end.State = "canceled"
-			err = transportError(ctx, ctx.Err())
-		}
-	}()
+	defer finishRequest(ctx, &end, &err)
 	if ctx.Err() != nil {
 		return end, transportError(ctx, ctx.Err())
 	}
@@ -711,4 +706,13 @@ func (s *responseStream) finish(output []outputItem) error {
 	}
 	end.State = "completed"
 	return nil
+}
+
+// A sealed response is evidence. The agent still checks revocation before
+// delivery or dispatch, including pairing an undispatched tool call.
+func finishRequest(ctx context.Context, end *runtime.ModelEnd, err *error) {
+	if ctx.Err() != nil && end.State != "completed" {
+		end.State = "canceled"
+		*err = transportError(ctx, ctx.Err())
+	}
 }

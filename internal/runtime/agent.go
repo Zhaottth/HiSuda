@@ -74,6 +74,7 @@ type InputWatermarks struct {
 // session. Plain-text streaming registers an interrupt hook; tool execution
 // does not, so normal steering never kills an in-flight tool (§6.9.2).
 type SteeringQueue struct {
+	store              *historyStore
 	mu                 sync.Mutex
 	nextSeq            int
 	pending            []QueuedInput
@@ -102,6 +103,9 @@ func validateInputText(text string) error {
 // Enqueue records an authorized steering input. Duplicate IDs with identical
 // text are deduplicated without interrupting; conflicting text is rejected.
 func (q *SteeringQueue) Enqueue(inputID, text string) (QueuedInput, bool, error) {
+	return q.enqueue(inputID, text, "steer")
+}
+func (q *SteeringQueue) enqueue(inputID, text, mode string) (QueuedInput, bool, error) {
 	if err := validateInputText(text); err != nil {
 		return QueuedInput{}, false, err
 	}
@@ -121,6 +125,10 @@ func (q *SteeringQueue) Enqueue(inputID, text string) (QueuedInput, bool, error)
 	}
 	if inputID == "" {
 		inputID = newID() + "/input"
+	}
+	if e := q.store.record(fact{Kind: "user_input", Input: inputID, Mode: mode, Message: &Message{Role: "user", Content: text}}); e != nil {
+		q.mu.Unlock()
+		return QueuedInput{}, false, e
 	}
 	q.nextSeq++
 	item := QueuedInput{ID: inputID, Seq: q.nextSeq, Text: text}
@@ -238,6 +246,9 @@ func (q *SteeringQueue) acceptFollowUp(inputID, text string) (QueuedInput, bool,
 	if inputID == "" {
 		inputID = newID() + "/input"
 	}
+	if e := q.store.record(fact{Kind: "user_input", Input: inputID, Mode: "follow", Message: &Message{Role: "user", Content: text}}); e != nil {
+		return QueuedInput{}, false, e
+	}
 	q.nextSeq++
 	item := QueuedInput{ID: inputID, Seq: q.nextSeq, Text: text}
 	q.seen[item.ID] = item
@@ -297,6 +308,8 @@ func (f *FollowUpQueue) requeueFront(item QueuedInput) {
 // AgentState has one owner, the session's synchronous RunAgent caller.
 // Steering and follow-up inputs may arrive concurrently through their queues.
 type AgentState struct {
+	store           *historyStore
+	inputKey        string
 	model           ModelInterface
 	sessionID       string
 	tool            registeredTool
@@ -432,7 +445,21 @@ func (a *AgentState) RunAgent(ctx context.Context, text string, data TurnContext
 	}
 	// Admit the direct input in the same order as concurrent steering.
 	// No request is active yet, so there is no stream to interrupt.
-	if _, _, err := a.steering.Enqueue(req.spec.InputIDs[0], text); err != nil {
+	if a.inputKey != "" {
+		req.spec.InputIDs[0] = a.inputKey
+	}
+	if _, dup, err := a.steering.enqueue(req.spec.InputIDs[0], text, "direct"); dup {
+		if a.store != nil {
+			replay, e := a.store.append(ctx, fact{Kind: "user_input", Input: a.inputKey, Mode: "direct", Message: &Message{Role: "user", Content: text}})
+			if e != nil {
+				return nil, e
+			}
+			if replay {
+				return nil, errInputReplay
+			}
+		}
+		return nil, &ModelError{"input_id_conflict"}
+	} else if err != nil {
 		return nil, err
 	}
 	a.drainSteering()
@@ -510,6 +537,11 @@ func (a *AgentState) RunAgent(ctx context.Context, text string, data TurnContext
 					return reqScope.Err()
 				}
 			}
+			if err := a.store.record(fact{Kind: "control", Request: req.spec.RequestID, State: "request_started", Inputs: req.spec.InputIDs}); err != nil {
+				a.steering.clearPlainInterrupt()
+				reqScope.Close()
+				return receipts, err
+			}
 			a.steering.markProjected(req.spec.InputIDs)
 			end, err := a.request(reqScope, req, sink)
 			a.steering.clearPlainInterrupt()
@@ -521,6 +553,9 @@ func (a *AgentState) RunAgent(ctx context.Context, text string, data TurnContext
 				if steeredInterrupt {
 					end.State = "interrupted"
 					end.Termination = TerminationSteered
+					if e := a.store.record(fact{Kind: "model_response", Request: req.spec.RequestID, State: "interrupted", Message: &Message{Role: "assistant", Content: partial.String()}}); e != nil {
+						return receipts, e
+					}
 					if partial.Len() > 0 {
 						end.Text = partial.String()
 						a.appendEntry(Entry{RequestID: end.RequestID, Interrupted: true, Message: Message{Role: "assistant", Content: end.Text}})
@@ -559,6 +594,9 @@ func (a *AgentState) RunAgent(ctx context.Context, text string, data TurnContext
 				// Normal terminal reply already completed before steering could
 				// abort it: never roll back; adopt any newly arrived steering next.
 				receipts = append(receipts, end)
+				if e := a.store.record(fact{Kind: "model_response", Request: end.RequestID, State: "completed", Message: &Message{Role: "assistant", Content: end.Text}}); e != nil {
+					return receipts, e
+				}
 				a.appendEntry(Entry{RequestID: end.RequestID, Message: Message{Role: "assistant", Content: end.Text}})
 				a.steering.markProcessed(req.spec.InputIDs)
 				if a.steering.Pending() > 0 {
@@ -580,33 +618,27 @@ func (a *AgentState) RunAgent(ctx context.Context, text string, data TurnContext
 			if toolsUsed >= toolBudget {
 				return receipts, &ModelError{"tool_limit_exceeded"}
 			}
+			if e := a.store.record(fact{Kind: "tool_call", Request: end.RequestID, Call: end.Call.ID, Message: &Message{Role: "assistant", Call: end.Call}}); e != nil {
+				return receipts, e
+			}
 			// Pre-dispatch safe point: if steering arrived before the tool was
 			// dispatched, skip the undispatched call with a paired result and let
 			// the model re-evaluate under the updated constraints (§6.9.1/§6.9.2).
-			if scope.Reason() == TerminationNone && a.steering.Pending() > 0 {
-				skipped := ToolOutcome{Status: "KnownFailure", Code: "skipped"}
-				body, _ := json.Marshal(skipped)
-				a.appendEntry(
-					Entry{RequestID: end.RequestID, Message: Message{Role: "assistant", Call: end.Call}},
-					Entry{RequestID: end.RequestID, Message: Message{Role: "tool", ToolCallID: end.Call.ID, Content: string(body)}},
-				)
-				toolsUsed++
-				if toolBudget < maxTurnTools {
-					toolBudget = min(toolsUsed+1, maxTurnTools)
-				}
-				continuation = ""
-				answerOnly = false
-				req = newRequest(newID(), runID, nil, nil)
-				continue
+			skip := scope.Reason() == TerminationNone && a.steering.Pending() > 0
+			result := ToolOutcome{Status: "KnownFailure", Code: "skipped"}
+			if !skip {
+				// Ordinary steering cannot interrupt an already dispatched tool.
+				result = a.executeTool(scope.Context(), runID, end.RequestID, pinned, end.Call)
 			}
-			// Tool execution is NOT interruptible by normal steering; only explicit
-			// cancellation, timeout, or revocation cancels scope.Context().
-			result := a.executeTool(scope.Context(), runID, end.RequestID, pinned, end.Call)
-			body, _ := json.Marshal(result)
-			a.appendEntry(
-				Entry{RequestID: end.RequestID, Message: Message{Role: "assistant", Call: end.Call}},
-				Entry{RequestID: end.RequestID, Message: Message{Role: "tool", ToolCallID: end.Call.ID, Content: string(body)}},
-			)
+			body, encodeErr := json.Marshal(result)
+			if encodeErr != nil {
+				return receipts, encodeErr
+			}
+			reply := Message{Role: "tool", ToolCallID: end.Call.ID, Content: string(body)}
+			if e := a.store.record(fact{Kind: "tool_result", Request: end.RequestID, Call: end.Call.ID, Message: &reply}); e != nil {
+				return receipts, e
+			}
+			a.appendEntry(Entry{RequestID: end.RequestID, Message: Message{Role: "assistant", Call: end.Call}}, Entry{RequestID: end.RequestID, Message: reply})
 			toolsUsed++
 			answerOnly = true
 			if err := scope.Err(); err != nil {

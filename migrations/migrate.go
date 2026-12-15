@@ -18,6 +18,7 @@ import (
 var sqlFiles embed.FS
 var release = []struct{ file, artifact, schema string }{
 	{"00001_baseline.sql", "5dc5e990151780e9287b16f16a5333cd7839feb66e9e5c11d547211a6f134299", "0b706b56ea579ae13e72c7ea4cc8595d9d972f4a15146ec80c9f90078ff08724"},
+	{"00002_session_history.sql", "9524228c4ddc6739e22d25bf52a283feaffeb018fc4b66eccfe1c8f3ecd8a178", "b884eec7e2e93e7dee75af0c150d07e81f73e68541b60666bd0d5697999d119d"},
 }
 
 // Stable catalog properties only. No data, installation-specific OIDs or statistics.

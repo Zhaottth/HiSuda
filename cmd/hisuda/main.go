@@ -6,13 +6,15 @@ import (
 	"github.com/Zhaottth/HiSuda/migrations"
 	"io"
 	"os"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/Zhaottth/HiSuda/internal/runtime"
 	"github.com/Zhaottth/HiSuda/internal/runtime/providers"
 )
 
-const usage = "Usage: hisuda --help | --version | migrate --config PATH | chat --config PATH [--stream] [--session]"
+const usage = "Usage: hisuda --help | --version | migrate --config PATH | chat --config PATH [--stream] [--session | --input-id=ID]"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -42,22 +44,30 @@ func run(args []string, out, errOut io.Writer) int {
 	}
 	if len(args) >= 3 && args[0] == "chat" && args[1] == "--config" {
 		var stream, session bool
+		var key string
 		for _, flag := range args[3:] {
 			switch {
 			case flag == "--stream" && !stream:
 				stream = true
-			case flag == "--session" && !session:
+			case strings.HasPrefix(flag, "--input-id=") && key == "" && !session && regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`).MatchString(strings.TrimPrefix(flag, "--input-id=")):
+				key = strings.TrimPrefix(flag, "--input-id=")
+			case flag == "--session" && !session && key == "":
 				session = true
 			default:
 				fmt.Fprintln(errOut, usage)
 				return 2
 			}
 		}
-		if _, err := runtime.ReadDevConfig(args[2]); err != nil {
+		cfg, err := runtime.ReadDevConfig(args[2])
+		if err != nil {
 			fmt.Fprintln(errOut, err)
 			return 2
 		}
-		return runtime.Chat(os.Stdin, out, errOut, providers.OpenAI{}, stream, session)
+		if key != "" && cfg.Database == nil {
+			fmt.Fprintln(errOut, "database_config_required")
+			return 2
+		}
+		return runtime.ChatSession(context.Background(), os.Stdin, out, errOut, providers.OpenAI{}, stream, session, cfg.Database, key)
 	}
 	if len(args) == 1 {
 		switch args[0] {

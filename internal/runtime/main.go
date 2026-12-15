@@ -19,10 +19,26 @@ func Chat(in io.Reader, out, errOut io.Writer, model ModelInterface, stream, ses
 // ChatWithContext drives the minimal CLI loop with an explicit cancellation
 // context. Cancellation terminates the loop without starting queued lines.
 func ChatWithContext(parent context.Context, in io.Reader, out, errOut io.Writer, model ModelInterface, stream, session bool) int {
+	return ChatSession(parent, in, out, errOut, model, stream, session, nil, "")
+}
+
+func ChatSession(parent context.Context, in io.Reader, out, errOut io.Writer, model ModelInterface, stream, session bool, d *Database, key string) int {
 	if parent == nil {
 		parent = context.Background()
 	}
-	agent := NewAgent(model)
+	var agent *AgentState
+	if d == nil {
+		agent = NewAgent(model)
+	} else {
+		var err error
+		agent, err = openAgent(parent, d, model)
+		if err != nil {
+			fmt.Fprintln(errOut, err)
+			return 1
+		}
+		defer agent.store.close()
+		agent.inputKey = key
+	}
 	var lastItem string
 	var emit func(ModelDelta) error
 	if stream {
@@ -54,6 +70,10 @@ func ChatWithContext(parent context.Context, in io.Reader, out, errOut io.Writer
 		ctx, cancel := signal.NotifyContext(parent, os.Interrupt)
 		ends, err := agent.RunAgent(ctx, scan.Text(), TurnContext{}, emit)
 		cancel()
+		if err == errInputReplay {
+			fmt.Fprintln(errOut, errInputReplay, key)
+			return 0
+		}
 		for _, end := range ends {
 			if stream {
 				fmt.Fprintf(errOut, "state=%s fragments=%d reads=%d first=%s last=%s ", end.State, end.Fragments, end.TextReads, end.First.Format(time.RFC3339Nano), end.Last.Format(time.RFC3339Nano))

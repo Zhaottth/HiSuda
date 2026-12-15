@@ -268,3 +268,13 @@ try {
 Windows 与 Ubuntu 24.04 WSL，Go 1.27.5，PG 18.7。go.sum SHA-256 97a48d3248397765c70c6650855df6c204aea1c8cc35cec4df0a9163ce3304a0。pgx 5.13.0、Goose 3.30.2、go-toml 2.4.3 均 MIT，分别提供连接池与事务、迁移、严格 TOML。仅下载依赖及元数据，首次 WSL 缓存缺两份 info，在 Windows 补齐 go mod download 再以本地 file 代理同步。首次采集基线目录指纹时空占位摘要触发 schema_drift，固定实测摘要后另建空库通过。无业务外发及费用。
 
 两端 go mod verify、go build -mod=readonly -o 临时文件 ./cmd/hisuda、go vet ./...、go test -count=1 ./...、go test -race -count=1 ./... 退出 0，离线不计模型和库验收。WSL bash tests/pg.sh 与 bash tests/pg.sh rollback 退出 0。实际 go run ./cmd/hisuda migrate --config deploy/dev.toml 重跑 0 变化，争锁 1/0，错误目标、未知非空库、漂移和版本 999 拒绝。缺 CREATE 返回 42501 且无 app 或正版本。两低权登录各执行 psql -X -v ON_ERROR_STOP=1 -f tests/sql/t06_01.sql，TestT0601 真连接验证作用域清理，跨租户写被 FK 拒绝。增量争锁随下一张真实迁移验证。回退限逆序 revert 代码及重建空测试库，不回改制品。T05.03 历史实证及离线复验满足 T06.02 前置。
+
+T06.02 白名单补充 internal/runtime/providers/{openai,openai_test}.go，仅验证和修复终态解码后的撤权覆盖问题。T06.03 补 cmd/hisuda/main.go 和 internal/runtime/main.go，用于显式恢复入口，禁止把空文本当作新输入。两卡允许 tests/pg.sh 补隔离回归。依据为 `6.3、`6.6 的结果配对和受理后恢复。
+
+### T06.02 Session 与历史 · pass
+
+基线 18be170，2026-12-15 22:03–22:09 +08:00，schema 2，Go 与依赖同前。实际变更为白名单内 00002、迁移摘要、CLI、Runtime main/store/agent、T06.02 测试及 OpenAI 收尾和测试。数据库配置存在时必须成功核对本机开发主体与唯一 Main，不能断库回退内存。开发库仅有一个受控合成身份，在事务内建立 Main、默认 DM、成员，并激活 Bot。当前写者由独占连接锁和 writer_epoch 约束，连接关闭释放，不伪造 Run。持久输入、模型采用集合、完整工具调用、唯一结果及终态落库。通过 `chat --config deploy/dev.toml --input-id=ID` 指定重放键，标准输入一行，重复只确认原键。原纯模型配置仍用于内存验收。
+
+- WSL `bash tests/pg.sh go test -v -count=1 -run '^TestT0602$' ./...` 和同入口 -race 退出 0。验证 Main、房间并发唯一、不同房间、空房间与错租户拒绝、重复写者、同键重放与冲突、清空内存重读和真实 7×6 工具。模型协议为受控样本。另用 18be170 构建的 migrate 建 v1，再同时启动两个当前 migrate，退出 0，应用 1 与 0。无需旧工程 SQL。跨账户成员及产品入口留 T12.04 等原任务。
+- 22:07:20–25，隔离库、HISUDA_LIVE=T06.02，关闭工具，两次独立 CLI 各读一行合成输入。第一次 ACK 后退出，第二次问题未带随机标签，准确返回原标签。脚本退出 0。gpt-6.3-astra，stop，confirmed。01fac8d1375ca772ac70ea23677bded4 / req_a53cab861f9147d182dd614cc882ed2b 107 入 4 出，约 3 秒。931e384120423ab30c230dabf3da41b3 / req_c40817dfab3d405f92e91bd2934b2ada 131 入 11 出，约 2 秒。沿用前批估算价共 0.002504 美元，实扣未知。无重试，无剩余实调授权。另一次缺密钥负测按预期退出 1，无外发。
+- 审查中 TestRevokeAfterDecode 首次退出 1，终态后撤权把 completed 改成 canceled。调整收尾后保留已解码证据，RunAgent 派发和交付仍核撤权。该反例和 TestResponsesToolStream 退出 0。合并工具结果落库路径后双平台构建、vet、普通与竞态回归通过。后续修复未重跑付费实调。仅验证开发域，外部副作用恢复未验。按逆序 revert 和新建隔离测试库回退，模型费用不可撤回。下一项 T06.03。

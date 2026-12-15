@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"context"
 	"errors"
 	"io"
 	"strings"
@@ -61,5 +62,21 @@ func TestStreamBrokenPipe(t *testing.T) {
 	err := decodeStream(t.Context(), reader, &end, func(runtime.ModelDelta) error { return nil })
 	if err == nil || end.Fragments != 1 || end.State != "interrupted" {
 		t.Fatal("pipe interruption lost")
+	}
+}
+
+func TestRevokeAfterDecode(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	end := runtime.ModelEnd{State: "completed", ModelReply: runtime.ModelReply{FinishReason: "tool_calls", Call: runtime.ToolCall{ID: "cid"}}}
+	cancel()
+	var err error
+	finishRequest(ctx, &end, &err)
+	if err != nil || end.State != "completed" || end.Call.ID != "cid" {
+		t.Fatal("revocation masked sealed tool call", err)
+	}
+	end.State = "interrupted"
+	finishRequest(ctx, &end, &err)
+	if err == nil || end.State != "canceled" {
+		t.Fatal("interrupted request lost cancellation")
 	}
 }
