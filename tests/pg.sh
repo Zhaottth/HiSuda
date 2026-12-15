@@ -50,13 +50,14 @@ if [[ ${1:-} == rollback ]]; then
   echo "DDL rejected, no schema or applied version"
   exit 0
 fi
-if [[ ${1:-} =~ ^(previous|billing|identity|product|messages)$ ]]; then
+if [[ ${1:-} =~ ^(previous|billing|identity|product|messages|frames)$ ]]; then
   case $1 in
     previous) ref=6b48f46; version=8 ;;
     billing) ref=cafc343; version=9 ;;
     identity) ref=5b3c050; version=10 ;;
     product) ref=5d4c660; version=11 ;;
     messages) ref=0718d27; version=12 ;;
+    frames) ref=3a938cb; version=13 ;;
   esac
   mkdir "$dir/base"
   git archive "$ref" | tar -C "$dir/base" -xf -
@@ -119,7 +120,7 @@ fi
 if "$dir/hisuda" chat --config deploy/dev.toml --resume </dev/null 2>"$dir/nothing"; then exit 1; fi
 grep -qx nothing_pending "$dir/nothing"
 if [[ ${1:-} == live ]]; then
-  [[ $2 =~ ^T(07\.0[234]|08\.02|09\.0[12])$ ]]
+  [[ $2 =~ ^T(07\.0[234]|08\.02|09\.0[123])$ ]]
   # Only the selected test process receives the credential via the parent pipe.
   (IFS= read -r key
    export HISUDA_OPENAI_TEST_KEY=${key%$(printf "\\r")} HISUDA_LIVE="$2"

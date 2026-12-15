@@ -169,6 +169,10 @@ func (c *customers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token := digest(cookies[0].Value)
+	if r.URL.Path == "/api/account" && (r.Method == "GET" || r.Method == "PATCH") {
+		c.preferences(w, r, token)
+		return
+	}
 	if r.Method == "POST" && r.URL.Path == "/api/auth/logout" {
 		var body struct{ Version int }
 		if !decode(w, r, &body, "version") {

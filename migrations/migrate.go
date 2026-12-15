@@ -30,6 +30,8 @@ var release = []struct{ file, artifact, schema string }{
 	{"00011_product.sql", "8b10884bd2274e55d5d8b11bebfc26bd2720385091347609ace8d7e307fc1b63", "8d1acb0ca6f122497d28ea41031742f711cdcc70c19be6bca63fc41d37d16060"},
 	{"00012_messages_visible_events.sql", "d3608c653df6e2a8f78caa30484c9ed5b831b85422838b6236fb0e9d5459ed40", "6e87d58f637be7e372f91458bd27c06dc6b4c2694345e6c4e0e6eb2501fe76be"},
 	{"00013_public_frames.sql", "19a9e40a160e73fa505ec3fc40c77c8ffc028fe591c7eca7aa8a71989c39fcb6", "a737e62148ecd4c5ce72e93510778c70cbec69bd0a05060768f3eed2dbe3e9c7"},
+	{"00014_web_chat.sql", "72c24a8b8b40b90ed944c0968ee4bd78a1c2ec500b50e74432263ca8724a9a60", "96b400159bd65fa82cbc72817667edf59e9fd6c9cf7f1a070e9517ca6904e4fa"},
+	{"00015_bot_avatar.sql", "c632467ba6896053ae010cf0280d71688e806083fc0b2acab4d6e1f3c91d59f6", "754fda34827f43731bd6ef1375ad58f9f9a7365ee60204cb4fb42dd9893aa01c"},
 }
 
 // Stable catalog properties only. No data, installation-specific OIDs or statistics.

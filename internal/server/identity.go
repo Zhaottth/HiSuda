@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/mail"
 	"strings"
@@ -86,4 +87,30 @@ func (c *customers) password(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, cookie(token, 1800))
 		reply(w, 200, map[string]any{"version": 1, "tenants": []string{tenant}})
 	}
+}
+
+func (c *customers) preferences(w http.ResponseWriter, r *http.Request, token []byte) {
+	var in struct {
+		Version  int
+		Expected int64   `json:"expected_revision"`
+		Target   *string `json:"primary_bot_id"`
+		Reduced  *bool   `json:"reduce_motion"`
+	}
+	var key any
+	if r.Method == "PATCH" {
+		if !decode(w, r, &in, "version", "expected_revision", "primary_bot_id?", "reduce_motion?") {
+			return
+		}
+		if in.Version != 1 || in.Expected < 1 || (in.Target == nil) == (in.Reduced == nil) || in.Target != nil && !uuid.MatchString(*in.Target) {
+			reject(w, 422, "invalid_preference")
+			return
+		}
+		key = r.Header.Get("Idempotency-Key")
+	}
+	var result json.RawMessage
+	if err := c.db.QueryRow(r.Context(), "select app.preferences($1,$2,$3,$4,$5)", token, key, in.Expected, in.Target, in.Reduced).Scan(&result); err != nil {
+		failure(w, err)
+		return
+	}
+	reply(w, 200, result)
 }

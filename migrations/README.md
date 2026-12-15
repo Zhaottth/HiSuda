@@ -35,3 +35,11 @@ V2-06 最终 schema 11。previous、billing、identity 三种模式分别从 6b4
 ### 13 · T09.02
 
 发布 Effect 和清理事件与模型派发预绑定。原表保存段回执、空草稿、公开序号、签名重放及已读。messages 从 0718d27 升级。
+
+### 14、15 · T09.03
+
+14 在 app.tenant_members 增加本人主搭档和减少动效的偏好，用租户与 Bot 复合外键约束。app.preferences 根据客户会话识别成员。修改按成员串行，先核权、核对原键和摘要，再检查 expected_revision。app.accept_message 增加同房间、已发布、在加入水位内的可选引用。app.room_feed 分页复核当前授权及同一签名水位，过期要求重取快照。已读仍按消息的连续终态验证。
+
+15 仅保存 app.bots 当前头像。bot.avatar 独立核权，只有受限测试库中匹配原开发合同的本人个人授权才补此动作。客户端发送静态缩略图，API 按 192 × 192 JPEG、最多 65536 字节验证并重编码。回执含引用，不含图片。重置或替换后旧摘要不能再读。头像不生成 Run，不授予推理权限。
+
+按 README 的 WSL 环境用 bash tests/pg.sh frames 从 3a938cb 的 13 升级至 15。空库应用 15 项，升级应用 2 项，并发重复进程应用 0 项。禁止修改已应用 SQL，禁止用旧二进制写入新版库。当前仅验证独占 hisuda_test。

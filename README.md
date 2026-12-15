@@ -1,6 +1,6 @@
 # hisuda
 
-> **当前交付进度**：`V2-01`（T00.01–T02.01）`pass` · `V2-02`（T03.01–T04.02）`pass` · `V2-03`（T05.01–T05.03）`pass` · [V2-04](#v2-04-数据库与持久历史)（T06.01–03）`pass` · [V2-05](#v2-05-租约调度与恢复)（T07.01–04）开发域 `pass` · [V2-06](#v2-06-产品入口预算与身份)（T08.01、02、04、05）开发域 `pass` · **下一批次 V2-07**（T09.01 → T09.02 → T09.03 → T09.04）。请勿从零重做已通过批次，详见 [AGENTS.md](AGENTS.md) 与下方各批记录。
+> **当前交付进度**：`V2-01`（T00.01–T02.01）`pass` · `V2-02`（T03.01–T04.02）`pass` · `V2-03`（T05.01–T05.03）`pass` · [V2-04](#v2-04-数据库与持久历史)（T06.01–03）`pass` · [V2-05](#v2-05-租约调度与恢复)（T07.01–04）开发域 `pass` · [V2-06](#v2-06-产品入口预算与身份)（T08.01、02、04、05）开发域 `pass` · **V2-07 进行中**（T09.01–03 已通过隔离开发域验收，T09.04 待验）。请勿从零重做已通过批次，详见 [AGENTS.md](AGENTS.md) 与下方各批记录。
 
 仅供本地开发。唯一命令入口是 `cmd/hisuda`。在仓库根目录用 PowerShell 运行，锁定本机 Go 1.27.5，不隐式下载工具链。
 
@@ -464,3 +464,43 @@ bash tests/pg.sh identity go test -race -count=1 -v -run '^TestT0805$' ./...
 已登录后 POST /api/rooms/{default_dm_id}/messages，带同源 Origin、Idempotency-Key 及 JSON 的 version=1、body，当前开发合同最多 1024 UTF-8 字节。202 后可 GET 回执的 status_url。重发前核实原键，不以新键重试未知。WSL 按 V2-04 环境执行 bash tests/pg.sh product go test -race -v -count=1 -run '^TestDM$' ./tests/live。真实外发必须另行限次授权。
 
 T09.02 从 Goose 13 可显式设 HISUDA_DM_MODE=publish_frames，默认仍关闭。GET 消息集合取快照，使用其 cursor 作 Last-Event-ID 订阅同房间 /events，按 message_revision 替换原消息。PUT /read 带 version=1、last_read_seq 与对应 cursor。中断时只补读。额外 Act 必须具备 dm.act 许可和新预留。按报告用 messages 模式复现非付费专项。
+
+### T09.03 · 本地 Web 私聊与人工验收
+
+工程与非付费自动化见 [V2-07 报告](docs/reports/V2-07.md)。2026-12-16 用户已确认桌面与手机界面，T09.03 为 UI_APPROVED。电脑点标题或右上“⋯”打开同一右栏，手机点居中的搭档头像或名称进入同一份详情。手机顶栏右侧保留听筒与自动朗读的可用性说明。查找只访问当前已授权公开消息。修改头像走“头像与颜色 → 上传”，只传确认过的静态裁剪图。手机输入框为空时的拍照只在本机预览，依设备由系统提供相机或文件选择器。语音与电话按 T19 另验。
+
+- 手机底栏四个入口为聊天、自定义、资料空间、设置。桌面从左下角设置进入自定义。会话列表右键或长按可移至分组，首次实际分配后才显示组标题和未分组。主搭档保留唯一主位。聊天样式保持 2026-12-16 定稿，桌面和手机图在本地蓝图第 12 册的 `#chat-baseline`。
+- 从「自定义 → 项目」新建项目，选择图标，移入现有聊天，点行打开原私聊。删除项目需确认，聊天退回未分组，保留消息和资料空间中的文件。项目置顶只影响项目列表。分组、项目和资料仅在本页使用，刷新或退出后清空。主搭档、头像和动效是账号偏好。
+- 项目下的「数据源 → 添加数据源」支持照片、文本、从资料空间多选，或从系统文件选择器选设备和已挂载的云盘文件。资料空间共 24 份，UTF-8 TXT、CSV、MD 上限 32 KiB，JPG、PNG、WebP 上限 4 MiB 及 1200 万像素，聊天草稿仍为 1 KiB。项目只引用同一份资料，不自动上传、外发或交给模型。未接入第三方账户直连、协作共享或跨端存储。传话往来与逐通复盘见本地分册 `#peer-relay`、`#call-review`，分别按 T12、T19 验证。
+- 客户 HTTPS 服务设置 HISUDA_WEB_ROOT 为本次构建的 web/dist 绝对路径。只提供首页和受限静态资源，不监听额外端口。页面经同源登录，GET /api/account 读成员偏好，PATCH 同路径传 version=1、expected_revision 和 primary_bot_id 或 reduce_motion 其中一项。PATCH /api/bots/{id}/avatar 传 version=1、expected_revision、style 和 photo。photo 必须为标准 Base64 的 192 像素正方形 JPEG，空字符串显式重置。GET /api/bots/{id}/avatar/{digest} 只读当前授权版本。写操作带 Origin 及 Idempotency-Key。
+- 发消息可加同房间 reply_to_id。快照每页 64 条，后续页成对传 Snapshot-Cursor 与 After-Seq。水位变化时重新取快照。断线只恢复订阅。不要跨用户保存正文、草稿或临时登录信息。
+- 在 Windows 仓库根目录安装及构建。WSL 按 V2-04 预置 Go、PG18 和动态库路径，确保 8000 及 57362 空闲。使用已安装的 Chrome。以下仅供合成数据和受控协议验证，不启用真实模型。
+
+```powershell
+npm --prefix web ci --prefer-offline --no-audit --no-fund --fetch-retries=0
+npm --prefix web run build
+```
+
+在 WSL 仓库根执行以下命令，保持进程运行至浏览器用例结束。
+
+```bash
+WEB_SESSION=e2e bash tests/pg.sh frames go test -timeout=0 -v -count=1 -run '^TestWebSession$' ./tests/live
+```
+
+在另一个 Windows PowerShell 中输入 Browser ready 行的 dir 值。临时账号只在本次专库有效，禁止打印 browser.json 或写入工作树。Chrome 仅针对本次短期证书的公钥开启本地信任。
+
+```powershell
+$dir = Read-Host '本次 WSL 专库目录'
+if ($dir -notmatch '^/tmp/hisuda-test\.[A-Za-z0-9]+$') { throw '目录无效' }
+try {
+    $env:WEB_ACCESS = wsl.exe -e cat "$dir/browser.json"
+    $env:WEB_TEST_SPKI = ($env:WEB_ACCESS | ConvertFrom-Json).pin
+    $env:NODE_PATH = (Resolve-Path 'web/node_modules').Path
+    $env:WEB_REAL = '0'
+    npm --prefix web run test:e2e -- --grep '@T09.03'
+} finally {
+    Remove-Item Env:WEB_ACCESS, Env:WEB_TEST_SPKI, Env:WEB_REAL, Env:NODE_PATH -ErrorAction SilentlyContinue
+}
+```
+
+用例结束后核实 Browser ready 的 PID。在 WSL 中只向该 live.test 发送 TERM，让它核对消息及结算数量后退出，待 pg.sh 验证漂移、清理专库。人工预览改用 WEB_SESSION=preview，只使用该模式专属的临时登录，禁止借此追加付费请求。预览保留读取和资料编辑，发送时按当前授权拒绝并保留文本。不要在普通浏览器忽略证书告警。

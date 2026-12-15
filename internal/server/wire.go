@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -32,11 +33,15 @@ func reject(w http.ResponseWriter, status int, code string) {
 
 // The wire contract permits a flat object with exact, unique field names.
 func decode(w http.ResponseWriter, r *http.Request, v any, fields ...string) bool {
+	return decodeLimit(w, r, v, 4096, fields...)
+}
+
+func decodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64, fields ...string) bool {
 	if r.Header.Get("Content-Type") != "application/json" || len(r.Header.Values("Idempotency-Key")) != 1 || !keyPattern.MatchString(r.Header.Get("Idempotency-Key")) {
 		reject(w, 422, "invalid_headers")
 		return false
 	}
-	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
+	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	var size *http.MaxBytesError
 	if errors.As(err, &size) {
 		reject(w, 413, "payload_too_large")
@@ -45,7 +50,7 @@ func decode(w http.ResponseWriter, r *http.Request, v any, fields ...string) boo
 	ok := err == nil && utf8.Valid(b)
 	allowed := map[string]bool{}
 	for _, k := range fields {
-		allowed[k] = true
+		allowed[strings.TrimSuffix(k, "?")] = !strings.HasSuffix(k, "?")
 	}
 	d := json.NewDecoder(bytes.NewReader(b))
 	t, e := d.Token()
@@ -54,10 +59,16 @@ func decode(w http.ResponseWriter, r *http.Request, v any, fields ...string) boo
 		name, e := d.Token()
 		k, _ := name.(string)
 		var val json.RawMessage
-		ok = e == nil && allowed[k] && d.Decode(&val) == nil && string(val) != "null"
+		_, known := allowed[k]
+		ok = e == nil && known && d.Decode(&val) == nil && string(val) != "null"
 		delete(allowed, k)
 	}
-	if !ok || len(allowed) != 0 || json.Unmarshal(b, v) != nil {
+	for _, required := range allowed {
+		if required {
+			ok = false
+		}
+	}
+	if !ok || json.Unmarshal(b, v) != nil {
 		reject(w, 422, "invalid_body")
 		return false
 	}

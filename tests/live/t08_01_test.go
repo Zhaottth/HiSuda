@@ -3,7 +3,8 @@ package live
 import (
 	"bufio"
 	"context"
-	"crypto/ed25519"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -325,10 +326,10 @@ func TestDeveloperCapacity(t *testing.T) {
 
 func testTLS(t *testing.T, dir string) (*x509.CertPool, string, string) {
 	t.Helper()
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	check(t, err)
 	crt := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{"localhost"}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour)}
-	der, err := x509.CreateCertificate(rand.Reader, crt, crt, pub, priv)
+	der, err := x509.CreateCertificate(rand.Reader, crt, crt, &priv.PublicKey, priv)
 	check(t, err)
 	ca := x509.NewCertPool()
 	cert, err := x509.ParseCertificate(der)

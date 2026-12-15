@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/jackc/pgx/v5"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,8 +40,18 @@ func (c *customers) messages(w http.ResponseWriter, r *http.Request, token []byt
 		return
 	}
 	if r.Method == "GET" && len(parts) == 4 {
+		var marker, after any
+		if len(r.Header.Values("Snapshot-Cursor"))+len(r.Header.Values("After-Seq")) > 0 {
+			cursor := r.Header.Get("Snapshot-Cursor")
+			n, err := strconv.ParseInt(r.Header.Get("After-Seq"), 10, 64)
+			if err != nil || n < 1 || len(r.Header.Values("After-Seq")) != 1 || len(r.Header.Values("Snapshot-Cursor")) != 1 || cursor == "" || len(cursor) > 128 {
+				reject(w, 422, "invalid_pagination")
+				return
+			}
+			marker, after = cursor, n
+		}
 		err := pgx.BeginTxFunc(r.Context(), c.db, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
-			return tx.QueryRow(r.Context(), "select app.room_feed($1,$2,null)", token, parts[2]).Scan(&result)
+			return tx.QueryRow(r.Context(), "select app.room_feed($1,$2,$3,null,$4)", token, parts[2], marker, after).Scan(&result)
 		})
 		if err != nil {
 			failure(w, err)
@@ -64,11 +75,12 @@ func (c *customers) messages(w http.ResponseWriter, r *http.Request, token []byt
 	var in struct {
 		Version int
 		Body    string
+		Parent  *string `json:"reply_to_id"`
 	}
-	if !decode(w, r, &in, "version", "body") {
+	if !decode(w, r, &in, "version", "body", "reply_to_id?") {
 		return
 	}
-	if in.Version != 1 || strings.TrimSpace(in.Body) == "" || len(in.Body) > runtime.MaxInputBytes || strings.ContainsRune(in.Body, 0) {
+	if in.Version != 1 || (in.Parent != nil && !uuid.MatchString(*in.Parent)) || strings.TrimSpace(in.Body) == "" || len(in.Body) > runtime.MaxInputBytes || strings.ContainsRune(in.Body, 0) {
 		reject(w, 422, "invalid_message")
 		return
 	}
@@ -76,7 +88,7 @@ func (c *customers) messages(w http.ResponseWriter, r *http.Request, token []byt
 	if c.dm != nil {
 		account = c.dm.Account()
 	}
-	if err := c.db.QueryRow(r.Context(), "select app.accept_message($1,$2,$3,$4,$5,$6)", token, parts[2], r.Header.Get("Idempotency-Key"), in.Body, account, c.policy.Queue).Scan(&result); err != nil {
+	if err := c.db.QueryRow(r.Context(), "select app.accept_message($1,$2,$3,$4,$5,$6,$7)", token, parts[2], r.Header.Get("Idempotency-Key"), in.Body, account, c.policy.Queue, in.Parent).Scan(&result); err != nil {
 		failure(w, err)
 		return
 	}
@@ -145,15 +157,25 @@ func (c *customers) subscribe(w http.ResponseWriter, r *http.Request, token []by
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
 	defer cancel()
+	deadline, _ := ctx.Deadline()
 	ctrl := http.NewResponseController(w)
 	flush := func(data string) bool {
-		if ctrl.SetWriteDeadline(time.Now().Add(2*time.Second)) != nil {
+		until := time.Now().Add(2 * time.Second)
+		if deadline.Before(until) {
+			until = deadline
+		}
+		if ctrl.SetWriteDeadline(until) != nil {
 			return false
 		}
 		if _, err := fmt.Fprint(w, data); err != nil {
 			return false
 		}
-		return ctrl.Flush() == nil
+		if ctrl.Flush() != nil {
+			return false
+		}
+		// An HTTP/2 write deadline also fires between events. Keep the
+		// two-second limit on writes only, bounded by the stream lifetime.
+		return ctrl.SetWriteDeadline(deadline) == nil
 	}
 	wake := make(chan struct{}, 1)
 	c.events.Store(wake, room)

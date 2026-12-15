@@ -1,0 +1,279 @@
+/* Keep the SVG viewport fixed for hit testing and gaze. Only the character moves. */
+.avatar-pose {
+  transform-box: view-box;
+  transform-origin: 24px 39px;
+}
+.avatar-face,
+.avatar-blink {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .avatar:is([data-motion="idle"], [data-motion="waiting"]) .avatar-pose {
+    animation: soda-breathe 5.4s var(--motion-delay) ease-in-out infinite;
+  }
+  .avatar:not([data-motion="still"]) .avatar-blink {
+    animation: soda-blink 6.7s var(--blink-delay) ease-in-out infinite;
+  }
+  .avatar[data-motion="working"] .avatar-pose,
+  .avatar[data-motion="working"] .avatar-face,
+  .avatar[data-motion="working"] :is(.avatar-skin, .depth) {
+    animation: var(--work-action) var(--work-period) var(--motion-delay)
+      cubic-bezier(0.38, 0.04, 0.26, 1) infinite;
+  }
+  .avatar-pose {
+    --work-action: soda-knead;
+  }
+  .avatar-face {
+    --work-action: soda-follow-through;
+  }
+  .avatar-skin,
+  .depth {
+    --work-action: soda-flex;
+  }
+  .avatar[data-motion="waiting"] .avatar-face {
+    transform: translate(0.7px, -0.8px) rotate(-4deg);
+  }
+  .avatar[data-motion="working"] .avatar-blink {
+    animation-duration: 5.3s;
+  }
+}
+@keyframes soda-breathe {
+  0%,
+  78%,
+  100% {
+    transform: none;
+  }
+  36% {
+    transform: translateY(-0.35px) rotate(-8deg) scale(1.023, 0.975);
+  }
+  60% {
+    transform: rotate(3deg) scale(0.988, 1.024);
+  }
+}
+@keyframes soda-blink {
+  0%,
+  48%,
+  51.5%,
+  100% {
+    transform: scaleY(1);
+  }
+  49.5% {
+    transform: scaleY(0.12);
+  }
+}
+@keyframes soda-knead {
+  0%,
+  92%,
+  100% {
+    transform: none;
+  }
+  19% {
+    transform: translate(-0.45px, 0.25px) rotate(-8deg) skewX(-2deg) scale(1.055, 0.91);
+  }
+  37% {
+    transform: translate(1px, -4.4px) rotate(7deg) skewX(2deg) scale(0.96, 1.065);
+  }
+  57% {
+    transform: translate(0.35px, 0.25px) rotate(3deg) scale(1.033, 0.958);
+  }
+  74% {
+    transform: translateY(-1.25px) rotate(-2deg) scale(0.979, 1.028);
+  }
+}
+@keyframes soda-flex {
+  0%,
+  38%,
+  80%,
+  100% {
+    d: var(--skin-rest);
+  }
+  20% {
+    d: var(--skin-pressed);
+  }
+}
+@keyframes soda-follow-through {
+  0%,
+  86%,
+  100% {
+    transform: none;
+  }
+  23% {
+    transform: translate(-0.55px, 0.7px) rotate(3deg);
+  }
+  42% {
+    transform: translate(0.85px, -0.5px) rotate(-3deg);
+  }
+  62% {
+    transform: translate(0.3px, 0.35px) rotate(1deg);
+  }
+}
+
+/* The hit target stays flat. Project the shell in 3D around its own centre. */
+.avatar {
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
+  width: var(--size);
+  aspect-ratio: 1;
+  --look-x: 0;
+  --look-y: 0;
+}
+.avatar-attention {
+  display: block;
+  width: 100%;
+  overflow: visible;
+  pointer-events: none;
+  transform-origin: center;
+}
+.depth {
+  filter: brightness(0.74);
+  opacity: 0;
+}
+.avatar[data-paused] * {
+  animation-play-state: paused !important;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .avatar-attention {
+    transform: perspective(calc(var(--size) * 3.6)) rotateY(calc(var(--look-x) * 28deg))
+      rotateX(calc(var(--look-y) * -23deg));
+    transition: transform 300ms cubic-bezier(0.22, 0.65, 0.28, 1);
+  }
+  .avatar[data-looking] .avatar-attention {
+    transition-duration: 205ms;
+  }
+  .avatar .front,
+  .avatar .depth,
+  .avatar .avatar-face {
+    transition:
+      transform 235ms ease-out,
+      opacity 200ms;
+  }
+  .avatar .depth {
+    transform: translate(calc(var(--look-x) * -2px), calc(var(--look-y) * -1.6px));
+    opacity: min(1, calc((abs(var(--look-x)) + abs(var(--look-y))) * 2));
+  }
+  .avatar .front {
+    transform: translate(calc(var(--look-x) * 2px), calc(var(--look-y) * 1.6px));
+  }
+  .avatar[data-looking] .avatar-face {
+    animation: none;
+    transform: translate(calc(var(--look-x) * 1.45px), calc(var(--look-y) * 1.4px));
+  }
+  .avatar .gaze {
+    transform: translate(calc(var(--look-x) * 2.5px), calc(var(--look-y) * 1.65px));
+    transition: transform 75ms ease-out;
+  }
+  .avatar[data-looking] .avatar-pose {
+    animation-play-state: paused;
+  }
+  .avatar:active .avatar-attention {
+    scale: 1.04 0.92;
+  }
+}
+.avatar[data-praised] .eyes,
+.avatar[data-praised] .lids {
+  opacity: 0;
+}
+.avatar[data-praised] .happy-eyes {
+  opacity: 1;
+}
+.avatar[data-motion][data-praised] :is(.avatar-pose, .avatar-skin, .avatar-face, .avatar-blink) {
+  animation: none;
+  transform: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .avatar[data-motion="working"]:not([data-looking]):not([data-praised]) .gaze {
+    animation: soda-scan 3.9s var(--motion-delay) ease-in-out infinite;
+  }
+  .avatar[data-motion="idle"] .avatar-blink {
+    animation-name: soda-idle-eyes;
+    animation-delay: var(--motion-delay);
+    animation-duration: 5.4s;
+  }
+  .delighted {
+    transform-box: view-box;
+    transform-origin: 24px 38px;
+    animation: soda-cheer 0.95s cubic-bezier(0.32, 0.07, 0.23, 1);
+  }
+  .joy-heart {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: soda-heart 1.4s ease-out both;
+  }
+}
+@keyframes soda-idle-eyes {
+  0%,
+  22%,
+  51%,
+  78%,
+  100% {
+    transform: none;
+  }
+  34%,
+  39% {
+    transform: scale(1.17, 0.68);
+  }
+  75% {
+    transform: scale(1, 0.12);
+  }
+}
+@keyframes soda-scan {
+  0%,
+  10%,
+  95%,
+  100% {
+    transform: translate(0, 0);
+  }
+  19%,
+  35% {
+    transform: translate(-2.65px, -1.15px);
+  }
+  49%,
+  66% {
+    transform: translate(2.6px, -0.25px);
+  }
+  75%,
+  84% {
+    transform: translate(0.35px, 1.25px);
+  }
+}
+@keyframes soda-cheer {
+  0%,
+  100% {
+    transform: none;
+  }
+  12% {
+    transform: scale(1.1, 0.86);
+  }
+  30% {
+    transform: translateY(-4px) rotate(-8deg) scale(0.95, 1.05);
+  }
+  49% {
+    transform: scale(1.06, 0.93);
+  }
+  65% {
+    transform: translateY(-2px) rotate(5deg);
+  }
+  83% {
+    transform: scale(1.02, 0.98);
+  }
+}
+@keyframes soda-heart {
+  0% {
+    opacity: 0;
+    transform: translate(-1px, 2px) scale(0.55);
+  }
+  21% {
+    opacity: 1;
+    transform: scale(1.14);
+  }
+  65% {
+    opacity: 1;
+    transform: translate(1px, -1px);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(2px, -4px) scale(0.93);
+  }
+}

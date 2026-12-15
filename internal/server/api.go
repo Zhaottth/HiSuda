@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -190,7 +191,10 @@ func (d *developer) invoke(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+var webAsset = regexp.MustCompile("^/assets/[A-Za-z0-9_-]+[.](css|js|svg)$")
+
 func Serve(ctx context.Context, cfg runtime.DevConfig, model runtime.ModelInterface, log io.Writer) error {
+	var assets *os.Root
 	var handler http.Handler
 	if cfg.Database != nil {
 		c, err := openCustomers(ctx, cfg.Database, cfg.Dispatch, model)
@@ -199,6 +203,16 @@ func Serve(ctx context.Context, cfg runtime.DevConfig, model runtime.ModelInterf
 		}
 		defer c.close()
 		handler = c
+		if web := os.Getenv("HISUDA_WEB_ROOT"); web != "" {
+			assets, err = os.OpenRoot(web)
+			if err != nil {
+				return errors.New("web_root_unavailable")
+			}
+			defer assets.Close()
+			if _, err = assets.Stat("index.html"); err != nil {
+				return errors.New("web_build_required")
+			}
+		}
 	} else {
 		h, err := DevHandler(model, os.Getenv("HISUDA_DEV_TOKEN"))
 		if err != nil {
@@ -219,6 +233,16 @@ func Serve(ctx context.Context, cfg runtime.DevConfig, model runtime.ModelInterf
 		w.Header().Set("X-Request-ID", nonce())
 		if r.Host != "localhost:8000" || r.URL.RawQuery != "" && !(strings.HasSuffix(r.URL.Path, "/events") && strings.HasPrefix(r.URL.RawQuery, "last_event_id=") && !strings.Contains(r.URL.RawQuery, "&")) || r.TLS == nil {
 			reject(w, 403, "origin_rejected")
+			return
+		}
+		if assets != nil && r.Method == "GET" && (r.URL.Path == "/" || webAsset.MatchString(r.URL.Path)) {
+			name := strings.TrimPrefix(r.URL.Path, "/")
+			if name == "" {
+				name = "index.html"
+			}
+			w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			http.ServeFileFS(w, r, assets.FS(), name)
 			return
 		}
 		handler.ServeHTTP(w, r)
