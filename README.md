@@ -236,3 +236,19 @@ try {
 基线 `24aec07`。21:35:27 复现流已完成时插话使历史只剩一条、报 `invalid_response`，与 T05.01 同因。21:36:11–21，六条插话并发进入时还复现直接输入先受理却晚写入历史，首条序号为 2。两次临时用例均退出 1。前者由 T05.01 的终态修复覆盖。后者在 `internal/runtime/agent.go` 复用原有输入队列，使主输入和插话按受理顺序一起取出，删除重复的直接受理分支。在同目录 `t05_02_test.go` 断言正常答复保留、插话只处理一次、输入序号连续且无遗漏。
 
 21:38:35–51，`go test -v -count=1 -run '^(TestT0502|TestT0502InFlightToolProtectedAndRevokeImmediate|TestSteeringContracts|TestAgentBoundaries|TestCancelContracts)$' ./...` 与 `go test -race -count=300 -failfast -run '^TestSteeringContracts$/^(stream_seal|direct_and_concurrent)' ./internal/runtime` 均退出 0。离线 pass，包括半截与空稿、重复投递、工具在途保护和撤权。TestT0502 的实调部分 not_run。
+
+### T05.03 并发追加与最终回归
+
+基线 `3bc85f6`。21:35:27–41，七条并发追加在受理和入队之间交错，原实现的第六个追加位置取到了序号 7。临时用例 `concurrent_followups_keep_acceptance_order` 退出 1。在 `internal/runtime/agent.go` 将追加队列原有互斥范围前移至分配序号之前，保证按受理顺序入队。新增同目录 `t05_03_test.go` 回归，检查同一会话按顺序取完七条追加及对应回复，队列最终为空。模型调用和工具执行均不持有该锁。
+
+21:39:41–57，`go test -v -count=1 -run '^(TestT0503|TestFollowUpContracts|TestSteeringContracts)$' ./...` 与 `go test -race -count=200 -failfast -run '^TestFollowUpContracts$/^concurrent_followups' ./internal/runtime` 均退出 0。离线 pass，包括自然停点、插话优先、取消不续发、共享期限、请求上限与跨队列去重。TestT0503 的实调部分 not_run。
+
+| 环境与时间（宿主机） | 复核命令与结果 |
+|---|---|
+| Windows 21:39:57–21:40:04 | `go mod verify`、`go build -mod=readonly -o <临时输出> ./cmd/hisuda`、帮助与版本、`go run ./cmd/hisuda --help`、`go vet ./...`、`go test -json -count=1 ./...`、`go test -race -count=3 -shuffle=on ./...` 全部退出 0。JSON 中 146 条测试及子测试 pass，7 条 skip，0 条 fail。改动的 Go 文件 `gofmt -l` 无输出 |
+| Ubuntu 24.04 WSL2 linux/amd64，Go 1.27.5，GCC 13.3.0，21:40:49–55 | 同上，普通测试用 `go test -count=1 ./...`，另跑 `go test -race -count=200 -failfast -run '^(TestFollowUpContracts|TestSteeringContracts)$/^(concurrent_followups|stream_seal|direct_and_concurrent)' ./internal/runtime`，均退出 0。沙箱首查 WSL 访问被拒，获准使用本机环境后 21:40:19 首次构建命令因路径变量被外层提前展开而退出 127。已按路径、构建版本、摘要确认并移除本次误生成的未跟踪 Linux 二进制，改用 `wsl.exe -d Ubuntu-24.04 --exec /bin/sh -ec` 在临时目录输出 |
+| Windows 21:41:12–23 | 按顺序对 0001、0101、0201、0301、0401、0402、0501、0502、0503 分别执行 `go test -v -count=1 -run '^TestT编号$' ./...`，再跑 `go test -count=1 ./...`，全部退出 0。T00.01、T04.01 通过，另七项 runtime 入口因未启用实调报告 skip。T03.01 的 providers 编码检查与 T05 三项离线子测试实际通过 |
+
+本次核对九张卡均有原始交付，本批补四个并发反例。修后 `agent.go` Git 对象为 `433c10fef43de8539d64eb1f059430562b7a9b11`。本次模型与其他业务外发 0 次，费用 0，无新供应商关联 ID。新用例验证本地状态机，本次未重新验证外部模型、真实供应商侧竞态或跨批集成。既有实调证据见上文各卡，未改原验收记录。
+
+回退本次修复时先用 `git log --oneline 629a708..HEAD` 核对三个本地提交，再按 T05.03、T05.02、T05.01 逆序逐个 `git revert` 并重建。未推送、部署或创建 CI。停在 V2-03。后续 V2-04 按原顺序从 T06.01 开始，T06.02 需同时满足 T05.03 与 T06.01。

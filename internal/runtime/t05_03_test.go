@@ -109,6 +109,30 @@ func TestFollowUpContracts(t *testing.T) {
 }
 
 func checkFollowUpContracts(t *testing.T) {
+	t.Run("concurrent_followups_keep_acceptance_order", func(t *testing.T) {
+		m := &recordModel{}
+		a := runtime.NewAgent(m)
+		var wg sync.WaitGroup
+		for i := range 7 {
+			wg.Go(func() {
+				if _, dup, err := a.FollowUp(fmt.Sprint(i), "next"); err != nil || dup {
+					t.Errorf("follow-up %d: dup=%v err=%v", i, dup, err)
+				}
+			})
+		}
+		wg.Wait()
+		ends, err := a.RunAgent(t.Context(), "start", runtime.TurnContext{}, nil)
+		h := a.History()
+		if err != nil || len(ends) != 8 || len(h) != 16 || a.FollowUps().Pending() != 0 {
+			t.Fatalf("follow-up count: ends=%d history=%d err=%v", len(ends), len(h), err)
+		}
+		for seq := 1; seq <= 7; seq++ {
+			if got := h[2*seq].InputSeq; got != seq {
+				t.Fatalf("follow-up %d has input sequence %d", seq, got)
+			}
+		}
+	})
+
 	t.Run("followup_waits_for_natural_stop_fifo_never_interrupts", func(t *testing.T) {
 		m := &steerModel{}
 		a := runtime.NewAgent(m)

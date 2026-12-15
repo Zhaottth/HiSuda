@@ -259,13 +259,15 @@ func newFollowUpQueue(ledger *SteeringQueue) *FollowUpQueue {
 }
 
 func (f *FollowUpQueue) Enqueue(inputID, text string) (QueuedInput, bool, error) {
+	// Serialize sequence assignment with insertion so concurrent producers
+	// cannot enqueue an earlier accepted input behind a later one.
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	item, dup, err := f.ledger.acceptFollowUp(inputID, text)
 	if err != nil || dup {
 		return item, dup, err
 	}
-	f.mu.Lock()
 	f.pending = append(f.pending, item)
-	f.mu.Unlock()
 	return item, false, nil
 }
 
