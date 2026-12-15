@@ -18,13 +18,16 @@ import (
 )
 
 type DevConfig struct {
-	Models struct {
+	Dispatch Dispatch `toml:"dispatch"`
+	Models   struct {
 		Version string `toml:"config_version"`
 		Key     string `toml:"key_ref"`
 	} `toml:"models"`
 	Database *Database `toml:"database"`
 }
 type Database struct {
+	policy      Dispatch
+	DevBot      string `toml:"dev_bot"`
 	Environment string `toml:"environment"`
 	Migration   string `toml:"migration"`
 	App         string `toml:"app"`
@@ -50,6 +53,12 @@ func ReadDevConfig(path string) (DevConfig, error) {
 	if e != nil || len(b) > 4096 || toml.NewDecoder(bytes.NewReader(b)).DisallowUnknownFields().Decode(&c) != nil ||
 		c.Models.Version != DevVersion || c.Models.Key != "env:"+DevKey || c.Database != nil && !c.Database.valid() {
 		return DevConfig{}, &ModelError{"invalid_config"}
+	}
+	if c.Database != nil {
+		if !c.Dispatch.valid() {
+			return DevConfig{}, errors.New("invalid_dispatch")
+		}
+		c.Database.policy = c.Dispatch
 	}
 	return c, nil
 }
@@ -94,6 +103,9 @@ func (d *Database) Connection(role string) (*pgxpool.Config, error) {
 		"idle_in_transaction_session_timeout": fmt.Sprint(d.Statement * 1000),
 		"search_path":                         "public", "timezone": "UTC",
 	}
+	if d.DevBot != "" {
+		c.ConnConfig.RuntimeParams["hisuda.dev_bot"] = d.DevBot
+	}
 	c.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
 		var ok bool
 		err := conn.QueryRow(ctx, `select session_user=$1 and current_user=session_user and current_database()='hisuda_test'
@@ -114,6 +126,8 @@ func (d *Database) Connection(role string) (*pgxpool.Config, error) {
 }
 
 type historyStore struct {
+	stopScan          func()
+	policy            Dispatch
 	pool              *pgxpool.Pool
 	worker, run, root string
 	generation        int64
@@ -144,6 +158,9 @@ func (f fact) key() string {
 
 func (s *historyStore) close() {
 	s.end("interrupted")
+	if s.stopScan != nil {
+		s.stopScan()
+	}
 	s.pool.Close()
 }
 
@@ -156,7 +173,7 @@ func openAgent(ctx context.Context, d *Database, model ModelInterface) (*AgentSt
 	if e != nil {
 		return nil, errors.New("history_pool")
 	}
-	s := &historyStore{pool: p}
+	s := &historyStore{pool: p, policy: d.policy}
 	a := NewAgent(model)
 	s.worker = newID()
 	e = p.QueryRow(ctx, "select * from run.open_main()").Scan(&a.sessionID, &s.epoch, &s.revision)
@@ -164,10 +181,7 @@ func openAgent(ctx context.Context, d *Database, model ModelInterface) (*AgentSt
 		s.close()
 		return nil, dbFailure("open_main", e)
 	}
-	if _, e = p.Exec(ctx, "select run.reconcile()"); e != nil {
-		s.close()
-		return nil, dbFailure("reconcile", e)
-	}
+	s.stopScan = s.scan(ctx)
 	if e = s.load(ctx, a); e != nil {
 		s.close()
 		return nil, e
@@ -201,7 +215,7 @@ func (s *historyStore) append(ctx context.Context, f fact) (bool, error) {
 	if f.Kind == "user_input" {
 		var ev *string
 		var replay bool
-		e = s.pool.QueryRow(ctx, "select * from run.submit_input($1,$2,$3,$4)", payload, optional(s.run), s.worker, s.generation).Scan(&ev, &replay)
+		e = s.pool.QueryRow(ctx, "select * from run.submit_input($1,$2,$3,$4,$5)", payload, optional(s.run), s.worker, s.generation, s.policy).Scan(&ev, &replay)
 		if e != nil {
 			return false, dbFailure("submit", e)
 		}

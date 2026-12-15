@@ -75,6 +75,12 @@ func ChatSession(parent context.Context, in io.Reader, out, errOut io.Writer, mo
 		} else {
 			ends, err = agent.RunAgent(ctx, scan.Text(), TurnContext{}, emit)
 		}
+		// Capacity waits own no Run or writer. A timeout leaves the original
+		// prepared request available for explicit recovery.
+		for wake := 0; err == errModelQueue && wake < 3 && ctx.Err() == nil; wake++ {
+			waitReady(ctx, agent.store.pool)
+			ends, err = agent.resume(ctx, emit)
+		}
 		cancel()
 		if err == errInputReplay {
 			fmt.Fprintln(errOut, errInputReplay, key)

@@ -20,7 +20,7 @@ func TestT0701(t *testing.T) {
 	a := testAgent(t, &dbProtocol{})
 	defer a.store.close()
 	if os.Getenv("HISUDA_COMPETE") == "1" {
-		if _, _, err := a.steering.enqueue("other", "second", "direct"); err == nil || !strings.Contains(err.Error(), "55P03") {
+		if _, _, err := a.steering.enqueue("other", "second", "direct"); err == nil || !strings.Contains(err.Error(), "queued") {
 			t.Fatal(err)
 		}
 		return
@@ -59,6 +59,9 @@ func TestT0701(t *testing.T) {
 	if _, e := c.resume(ctx, nil); e != nil {
 		t.Fatal(e)
 	}
+	if _, err := c.store.claim(ctx, ownerSQL(t, "select id from run.events where state='ready'")); err != nil {
+		t.Fatal(err)
+	}
 	ownerSQL(t, "update run.events set claim_until=now() where state='claimed'")
 	if _, e := c.resume(ctx, nil); e != nil {
 		t.Fatal(e)
@@ -70,7 +73,7 @@ func TestT0701(t *testing.T) {
 		t.Fatal("legacy writer")
 	}
 	data, _ := json.Marshal(fact{Kind: "user_input", Input: "other", Mode: "direct", Message: &Message{Role: "user", Content: "changed"}})
-	if _, e := c.store.pool.Exec(ctx, "select run.submit_input($1,null,$2,0)", data, newID()); e == nil {
+	if _, e := c.store.pool.Exec(ctx, "select run.submit_input($1,null,$2,0,$3)", data, newID(), c.store.policy); e == nil {
 		t.Fatal("conflict")
 	}
 	t.Log("two processes, old generation, same-root recovery, expired event, conflict")

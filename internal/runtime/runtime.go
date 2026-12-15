@@ -20,8 +20,10 @@ func optional(s string) any {
 func (s *historyStore) admit(ctx context.Context, ev, pending string) error {
 	var claim int64
 	if ev != "" {
-		if err := s.pool.QueryRow(ctx, "select run.claim_input($1,$2)", ev, s.worker).Scan(&claim); err != nil {
-			return dbFailure("claim", err)
+		var err error
+		claim, err = s.claim(ctx, ev)
+		if err != nil {
+			return err
 		}
 	}
 	var rid, root string
@@ -95,6 +97,9 @@ func (a *AgentState) recoverInput(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if a.needsResume {
+		if s.policy.Capacity == 0 {
+			return errors.New("queued: execution_capacity")
+		}
 		return s.admit(ctx, "", a.Watermarks().PendingIDs[0])
 	}
 	var data []byte
@@ -122,6 +127,8 @@ func (a *AgentState) recoverInput(ctx context.Context) error {
 	a.needsResume = true
 	return nil
 }
+
+var errModelQueue = errors.New("queued: model_capacity")
 
 type attempt struct {
 	op              string
@@ -162,6 +169,15 @@ func (s *historyStore) transition(ctx context.Context, x *attempt, state string,
 	}
 	defer tx.Rollback(context.Background())
 	if state == "dispatching" {
+		if strings.HasPrefix(x.op, "model/") {
+			var ok bool
+			if err = tx.QueryRow(ctx, "select run.model_slot($1,$2,$3,$4)", s.run, s.worker, s.generation, s.policy).Scan(&ok); err != nil {
+				return dbFailure("model_slot", err)
+			}
+			if !ok {
+				return errModelQueue
+			}
+		}
 		err = tx.QueryRow(ctx, "select run.dispatch_effect($1,$2,$3,$4,$5)", s.run, s.worker, s.generation, x.op, x.rev).Scan(&x.generation)
 	} else {
 		proof["schema_version"] = 1

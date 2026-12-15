@@ -445,6 +445,10 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 			if failure != nil {
 				action = "interrupted"
 			}
+			if failure == errModelQueue {
+				action = "yielded"
+				a.needsResume = true
+			}
 			if e := s.end(action); e != nil && failure == nil {
 				failure = e
 			}

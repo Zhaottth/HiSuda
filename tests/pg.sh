@@ -54,7 +54,7 @@ if [[ ${1:-} == history ]]; then
   mkdir "$dir/v2"
   git archive 692d626 | tar -C "$dir/v2" -xf -
   (cd "$dir/v2" && go build -mod=readonly -o "$dir/previous" ./cmd/hisuda)
-  [[ $(migrate "$dir/previous") == 'hisuda_test applied=2' ]]
+  [[ $(cd "$dir/v2" && migrate "$dir/previous") == 'hisuda_test applied=2' ]]
   (cd "$dir/v2" && HISUDA_RUNTIME_PASSWORD=$(cut -d: -f5 "$dir/runtime") go test -count=1 -run '^TestT0602$' ./internal/runtime)
   before=$(owner -Atc "select string_agg(body_hash,',' order by seq) from run.history_entries")
   shift
@@ -62,7 +62,7 @@ elif [[ ${1:-} == upgrade ]]; then
   mkdir "$dir/v1"
   git archive 18be170 | tar -C "$dir/v1" -xf -
   (cd "$dir/v1" && go build -mod=readonly -o "$dir/baseline" ./cmd/hisuda)
-  [[ $(migrate "$dir/baseline") == 'hisuda_test applied=1' ]]
+  [[ $(cd "$dir/v1" && migrate "$dir/baseline") == 'hisuda_test applied=1' ]]
   shift
 fi
 migrate "$dir/hisuda" >"$dir/first" &

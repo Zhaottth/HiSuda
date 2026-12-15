@@ -14,3 +14,14 @@ connect_seconds = 3
 statement_seconds = 5
 lock_seconds = 2
 transaction_seconds = 10
+[dispatch]
+execution_slots = 5
+model_slots = 2
+foreground_active_seconds = 180
+reserve_min = 1
+reserve_max = 2
+allow_idle_borrow = false
+borrow_step_ms = 2000
+aging_seconds = 15
+queue_limit = 128
+queue_seconds = 120

@@ -21,6 +21,7 @@ var release = []struct{ file, artifact, schema string }{
 	{"00002_session_history.sql", "9524228c4ddc6739e22d25bf52a283feaffeb018fc4b66eccfe1c8f3ecd8a178", "b884eec7e2e93e7dee75af0c150d07e81f73e68541b60666bd0d5697999d119d"},
 	{"00003_leases.sql", "49b1d8a90b0abdbf5379a24978457098617688f809401e01c895425ffbd3e3c2", "e6685b9548e9cd854839166cef0c11b127951d3ca53e5b82811056987670c100"},
 	{"00004_effects.sql", "1b5d3a86ee044e306865a2298cde9b970d57a15d87fb3a0d6c53002294cdb547", "63305c081192aff847eb5d5e8fa593eb9cdf96083247d5da88701fac265f123f"},
+	{"00005_dispatch.sql", "c9919135c80619cfa7c1104cea8f1ef590f76096b856f757a60d5ed6aa9c7bf6", "e4ac868b66d5cde1e983c5c25fd829a86b795bc982b549b1da9885b292255553"},
 }
 
 // Stable catalog properties only. No data, installation-specific OIDs or statistics.
