@@ -101,14 +101,22 @@ func NewDevRequest(text string) (*ModelRequest, error) {
 	if strings.TrimSpace(text) == "" || len(text) > MaxInputBytes || !utf8.ValidString(text) {
 		return nil, &ModelError{"invalid_input"}
 	}
+	id := newID()
+	return newRequest(id, id, []string{id + "/input"}, []Message{{Role: "user", Content: text}}), nil
+}
+
+func newID() string {
 	var nonce [16]byte
 	rand.Read(nonce[:])
-	id := fmt.Sprintf("%x", nonce)
+	return fmt.Sprintf("%x", nonce)
+}
+
+func newRequest(id, run string, inputs []string, messages []Message) *ModelRequest {
 	return &ModelRequest{claimed: new(atomic.Bool), spec: ModelSpec{
-		RequestID: id, RootID: id, RunID: id, Purpose: "dev_chat", ModelRef: DevModel, ModelConfigVersion: DevVersion,
-		InputIDs: []string{id + "/input"}, SourceSnapshotRef: id + "/source", RequestSourceManifestRef: id + "/manifest",
-		Messages: []Message{{Role: "user", Content: text}}, OutputLimit: 512, Deadline: time.Now().Add(45 * time.Second), OutputMode: "text",
-	}}, nil
+		RequestID: id, RootID: run, RunID: run, Purpose: "dev_chat", ModelRef: DevModel, ModelConfigVersion: DevVersion,
+		InputIDs: inputs, SourceSnapshotRef: id + "/source", RequestSourceManifestRef: id + "/manifest",
+		Messages: messages, OutputLimit: 512, Deadline: time.Now().Add(45 * time.Second), OutputMode: "text",
+	}}
 }
 
 func (r *ModelRequest) Claim() (ModelSpec, error) {

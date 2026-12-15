@@ -89,3 +89,23 @@ $dev = "$env:LOCALAPPDATA\HiSuda\V2-01\hisuda-dev.ps1"
 ```
 
 撤销环境时仅移除上述两个专用目录和 WSL 启动脚本，运行 `git config --local --unset core.autocrlf` 恢复继承。移除本地密钥副本不会撤销供应商密钥。
+
+## V2-02 连续对话与工具往返
+
+基线 `b0e669a392fad77f7c6510bf6371c7b6004fd309`，本地分支 `v2-02`。工作区与仓库均无 AGENTS.md。保留原未跟踪的 hisuda_v2/，对照外层新版 8,811 行原稿（SHA-256 `3d9ff6d88b3c4bb346f2ec6171cb6477bcc4e2241dde5a7d85c40ad5bcf4cfcb`）及新版索引核对，三卡与依赖一致。上一批 README 和源码已核查。定位本批各提交用 `git log --format="%H %s" --grep="^T0[34]\."`。
+
+以下时间均为 2026-12-15 UTC+8，Windows amd64，Go 1.27.5，沿用 V2-01 的 go.mod 摘要、LLVM-MinGW、配置 openai-astra-chat-low-v1、测试身份与 gpt-6.3-astra low。无新模块、数据库、迁移、服务或 CI。外发仅限合成问题。用量来自供应商，金额沿用 V2-01 价卡按每百万输入 8、输出 40 美元估算，账单实扣未知。每个实测命令只对该子进程设置对应的 HISUDA_LIVE 和受限测试密钥。未开启时跳过的测试不计通过。
+
+### T03.01 内存连续对话 · pass
+
+- 已核验 T01.01 的真实问答。新增 internal/runtime/{agent,main,t03_01_test}.go、internal/runtime/providers/t03_01_test.go，改 internal/runtime/model.go、唯一入口 cmd/hisuda/main.go 的最小接线和 README。普通与流式调用共用 RunAgent。CLI 默认一行，`hisuda chat --config PATH --session` 逐行问答至 EOF，可加 `--stream`。本地限制为每行 1024 字节、每会话 8 个输入、请求消息编码 16 KiB。失败保留已接纳输入，不伪造回答、不自动重试。CLI 出错退出，进程结束不保存会话。
+- 20:40:27–33，HISUDA_LIVE=T03.01，`go test -v -count=1 -run '^TestT0301$' ./...` 退出 0。首轮随机标签只回答 ACK，追问未重复标签，真实流准确复述三次。共 2 次，均 stop，246 入 34 出，估算 0.003328 美元。请求与供应商 ID 如下。
+
+| 本地 request_id | 供应商 request_id | 输入 / 输出 | 观测 |
+|---|---|---:|---|
+| fda7c19adf1fcb43834808d19f228dc3 | req_f5acb42b898744239267b9960ec1bd27 | 108 / 4 | 2.442 秒 |
+| cd5f25fb50f923556986b68e30961f55 | req_c69586b91bb94114b841f69aac4cf4ec | 138 / 30 | 2.352 秒，首片 20:40:32.558，27 片、13 次读取 |
+
+- 同命令的适配器内存断言检查最终 JSON 类型。静态段 306 字节，SHA-256 `d624ab98d96faf86559d08c593924870b713154bb7de53ca180aef1f163c3f3c`，变更末条和时间时共用 410 字节，尾块标记偏移 340 / 415。快照、召回和时间只在当轮末尾出现。此时适配器尚未采集缓存子项，命中、节省率未知。
+- 审查修复了输入管道异常关闭时可能发送残行的问题。20:40:51–20:41:04，`go build -mod=readonly -o <临时输出> ./cmd/hisuda`、帮助、`go vet ./...`、`go test -race -count=1 -run '^(TestT0001|TestDevBoundaries|TestStream.*|TestAgentBoundaries|TestContextWire)$' ./...` 均退出 0。复验断管、超限、历史隔离、模型失败和多行入口。首次构建提示默认模块缓存不可写，改用工作区临时缓存离线重建成功。
+- 未验 F02 产品流程、持久恢复和正式计费。回退按依赖逆序 `git revert <本项提交>` 并重建，已发生的外发无法撤销。T04.01 的唯一前置已满足。
