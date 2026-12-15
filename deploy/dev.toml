@@ -1,0 +1,16 @@
+[models]
+config_version = "openai-astra-chat-low-v1"
+key_ref = "env:HISUDA_OPENAI_TEST_KEY"
+[database]
+environment = "development"
+migration = "env:HISUDA_MIGRATION_PASSWORD"
+app = "env:HISUDA_API_PASSWORD"
+run = "env:HISUDA_RUNTIME_PASSWORD"
+port = 57362
+app_limit = 2
+run_limit = 3
+total_limit = 6
+connect_seconds = 3
+statement_seconds = 5
+lock_seconds = 2
+transaction_seconds = 10

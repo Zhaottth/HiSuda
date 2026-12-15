@@ -252,3 +252,19 @@ try {
 本次核对九张卡均有原始交付，本批补四个并发反例。修后 `agent.go` Git 对象为 `433c10fef43de8539d64eb1f059430562b7a9b11`。本次模型与其他业务外发 0 次，费用 0，无新供应商关联 ID。新用例验证本地状态机，本次未重新验证外部模型、真实供应商侧竞态或跨批集成。既有实调证据见上文各卡，未改原验收记录。
 
 回退本次修复时先用 `git log --oneline 629a708..HEAD` 核对三个本地提交，再按 T05.03、T05.02、T05.01 逆序逐个 `git revert` 并重建。未推送、部署或创建 CI。停在 V2-03。后续 V2-04 按原顺序从 T06.01 开始，T06.02 需同时满足 T05.03 与 T06.01。
+
+## V2-04 数据库与持久历史
+
+开工冻结于 e989b61，codex/v2-04。沿用上批 8864 行蓝图和摘要。按 01 §25.1、25.3–4、02 三卡、06 §6.3–6、08 §10.1–3、13 §21、16 §26–27 执行。共用 README.md 和 AGENTS.md，其余白名单如下。
+
+- T06.01 仅 go.mod、go.sum、cmd/hisuda/main.go、internal/runtime/{model,store,t01_01_test,t06_01_test}.go、migrations/{migrate.go,00001_baseline.sql,README.md}、deploy/{dev.toml,bootstrap.sql}、tests/sql/t06_01.sql、tests/pg.sh。单一配置需替换原三行解析。以 6013ac0 隔离还原作参考，验证空库、重复、竞锁、漂移与真实低权登录。
+- T06.02 仅 migrations/{00002_session_history.sql,migrate.go}、cmd/hisuda/main.go、internal/runtime/{main,store,agent,t06_02_test}.go。验证跨进程持久化、房间、幂等、授权、工具与真实两轮。
+- T06.03 仅 internal/runtime/{store,agent,context,t06_03_test}.go，验证受理后杀进程、空洞与工具配对，回归后停止。不接 T07。实调总上限两次，不重试。
+
+### T06.01 基线与迁移 · pass
+
+2026-12-15 21:56–22:03 +08:00。T00.01 预检退出 0。按用户明确范围无备份删除 WSL b16 的 38 个、r3base 的 59 个关闭的旧测试集群及同级 485 个旧库专用凭据。删除前检查路径、属主、链接、挂载、PG18 状态与唯一集群 ID，事后复查全部目标消失。此操作不可回退。旧工程未改。原结构参考与逐类差异见 [迁移记录](migrations/README.md)。
+
+Windows 与 Ubuntu 24.04 WSL，Go 1.27.5，PG 18.7。go.sum SHA-256 97a48d3248397765c70c6650855df6c204aea1c8cc35cec4df0a9163ce3304a0。pgx 5.13.0、Goose 3.30.2、go-toml 2.4.3 均 MIT，分别提供连接池与事务、迁移、严格 TOML。仅下载依赖及元数据，首次 WSL 缓存缺两份 info，在 Windows 补齐 go mod download 再以本地 file 代理同步。首次采集基线目录指纹时空占位摘要触发 schema_drift，固定实测摘要后另建空库通过。无业务外发及费用。
+
+两端 go mod verify、go build -mod=readonly -o 临时文件 ./cmd/hisuda、go vet ./...、go test -count=1 ./...、go test -race -count=1 ./... 退出 0，离线不计模型和库验收。WSL bash tests/pg.sh 与 bash tests/pg.sh rollback 退出 0。实际 go run ./cmd/hisuda migrate --config deploy/dev.toml 重跑 0 变化，争锁 1/0，错误目标、未知非空库、漂移和版本 999 拒绝。缺 CREATE 返回 42501 且无 app 或正版本。两低权登录各执行 psql -X -v ON_ERROR_STOP=1 -f tests/sql/t06_01.sql，TestT0601 真连接验证作用域清理，跨租户写被 FK 拒绝。增量争锁随下一张真实迁移验证。回退限逆序 revert 代码及重建空测试库，不回改制品。T05.03 历史实证及离线复验满足 T06.02 前置。

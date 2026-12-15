@@ -37,7 +37,7 @@ func TestT0101(t *testing.T) {
 
 func TestDevBoundaries(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "dev.toml")
-	if runtime.ReadDevConfig(path) == nil {
+	if _, err := runtime.ReadDevConfig(path); err == nil {
 		t.Fatal("accepted missing file")
 	}
 	cfg := "[models]\nconfig_version = \"openai-astra-chat-low-v1\"\nkey_ref = \"env:HISUDA_OPENAI_TEST_KEY\"\n"
@@ -46,7 +46,7 @@ func TestDevBoundaries(t *testing.T) {
 			t.Fatal(err)
 		}
 		valid := strings.ReplaceAll(s, "\r\n", "\n") == cfg
-		if (runtime.ReadDevConfig(path) == nil) != valid {
+		if _, err := runtime.ReadDevConfig(path); (err == nil) != valid {
 			t.Fatal("unexpected config acceptance")
 		}
 	}

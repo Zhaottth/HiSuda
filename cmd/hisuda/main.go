@@ -1,21 +1,45 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"github.com/Zhaottth/HiSuda/migrations"
 	"io"
 	"os"
+	"time"
 
 	"github.com/Zhaottth/HiSuda/internal/runtime"
 	"github.com/Zhaottth/HiSuda/internal/runtime/providers"
 )
 
-const usage = "Usage: hisuda --help | --version | chat --config PATH [--stream] [--session]"
+const usage = "Usage: hisuda --help | --version | migrate --config PATH | chat --config PATH [--stream] [--session]"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
 func run(args []string, out, errOut io.Writer) int {
+	if len(args) == 3 && args[0] == "migrate" && args[1] == "--config" {
+		cfg, err := runtime.ReadDevConfig(args[2])
+		if err != nil {
+			fmt.Fprintln(errOut, err)
+			return 2
+		}
+		conn, err := cfg.Database.Connection("hisuda_migrator")
+		if err != nil {
+			fmt.Fprintln(errOut, err)
+			return 2
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		count, err := migrations.Up(ctx, conn)
+		if err != nil {
+			fmt.Fprintln(errOut, "migration_failed", migrations.Reason(err))
+			return 1
+		}
+		fmt.Fprintf(out, "hisuda_test applied=%d\n", count)
+		return 0
+	}
 	if len(args) >= 3 && args[0] == "chat" && args[1] == "--config" {
 		var stream, session bool
 		for _, flag := range args[3:] {
@@ -29,7 +53,7 @@ func run(args []string, out, errOut io.Writer) int {
 				return 2
 			}
 		}
-		if err := runtime.ReadDevConfig(args[2]); err != nil {
+		if _, err := runtime.ReadDevConfig(args[2]); err != nil {
 			fmt.Fprintln(errOut, err)
 			return 2
 		}

@@ -5,8 +5,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -274,27 +272,6 @@ type Message struct {
 	Content    string   `json:"content"`
 	Call       ToolCall `json:"call,omitzero"`
 	ToolCallID string   `json:"tool_call_id,omitempty"`
-}
-
-// ReadDevConfig accepts only the fixed local profile and an environment reference.
-// A configuration file cannot select a network destination or a different secret.
-func ReadDevConfig(path string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return &ModelError{"missing_config"}
-	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, 1025))
-	if err != nil || len(b) > 1024 {
-		return &ModelError{"invalid_config"}
-	}
-	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(string(b), "\r\n", "\n")), "\n")
-	if len(lines) != 3 || lines[0] != "[models]" ||
-		lines[1] != `config_version = "`+DevVersion+`"` ||
-		lines[2] != `key_ref = "env:`+DevKey+`"` {
-		return &ModelError{"invalid_config"}
-	}
-	return nil
 }
 
 func NewDevRequest(text string) (*ModelRequest, error) {

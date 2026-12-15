@@ -1,0 +1,129 @@
+package migrations
+
+import (
+	"context"
+	"crypto/sha256"
+	"embed"
+	"errors"
+	"fmt"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
+	"strings"
+)
+
+//go:embed *.sql
+var sqlFiles embed.FS
+var release = []struct{ file, artifact, schema string }{
+	{"00001_baseline.sql", "5dc5e990151780e9287b16f16a5333cd7839feb66e9e5c11d547211a6f134299", "0b706b56ea579ae13e72c7ea4cc8595d9d972f4a15146ec80c9f90078ff08724"},
+}
+
+// Stable catalog properties only. No data, installation-specific OIDs or statistics.
+const fingerprint = `with objects as (
+select nspname||'.'||relname name,c.* from pg_class c join pg_namespace n on n.oid=c.relnamespace where nspname in ('app','run','public')
+), parts as (
+select concat_ws('|',name,relkind,pg_get_userbyid(relowner),relrowsecurity,relforcerowsecurity,relacl) as v from objects
+union all select concat_ws('|',o.name,a.attnum,a.attname,format_type(a.atttypid,a.atttypmod),a.attnotnull,a.attacl,pg_get_expr(d.adbin,d.adrelid)) from objects o join pg_attribute a on o.oid=a.attrelid left join pg_attrdef d on d.adrelid=o.oid and d.adnum=a.attnum where a.attnum>0 and not a.attisdropped
+union all select o.name||conname||pg_get_constraintdef(c.oid) from pg_constraint c join objects o on o.oid=c.conrelid
+union all select pg_get_indexdef(indexrelid) from pg_index join objects on objects.oid=indrelid
+union all select pg_get_triggerdef(t.oid)||t.tgenabled::text from pg_trigger t join objects o on o.oid=t.tgrelid where not t.tgisinternal
+union all select concat_ws('|',schemaname,tablename,policyname,permissive,roles,cmd,qual,with_check) from pg_policies where schemaname in ('app','run','public')
+union all select concat_ws('|',nspname,pg_get_userbyid(proowner),proacl,pg_get_functiondef(p.oid)) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where nspname in ('app','run','public')
+union all select concat_ws('|',nspname,pg_get_userbyid(nspowner),nspacl) from pg_namespace where nspname in ('app','run','public')
+) select encode(sha256(convert_to(string_agg(v,chr(10) order by v collate "C"),'UTF8')),'hex') from parts`
+
+func check(ctx context.Context, c *pgx.Conn) error {
+	var ledger, empty bool
+	if err := c.QueryRow(ctx, `select to_regclass('public.goose_db_version') is not null,
+ not exists(select from pg_namespace where left(nspname,3) <> 'pg_' and nspname not in ('information_schema','public'))
+ and not exists(select from pg_class where relnamespace='public'::regnamespace)
+ and not exists(select from pg_type where typnamespace='public'::regnamespace)
+ and not exists(select from pg_proc where pronamespace='public'::regnamespace)
+ and not exists(select from pg_extension where extname<>'plpgsql')`).Scan(&ledger, &empty); err != nil {
+		return err
+	}
+	if !ledger {
+		if empty {
+			return nil
+		}
+		return errors.New("unknown_database")
+	}
+	var version int
+	var valid bool
+	if err := c.QueryRow(ctx, `select coalesce(max(version_id),0),coalesce(bool_and(is_applied and version_id=idx),false) from (select *,row_number() over(order by id)-1 idx from public.goose_db_version) t`).Scan(&version, &valid); err != nil {
+		return err
+	}
+	if !valid || version <= 0 || version > len(release) {
+		return errors.New("unsupported_database_version")
+	}
+	var actual string
+	if err := c.QueryRow(ctx, fingerprint).Scan(&actual); err != nil {
+		return err
+	}
+	if actual != release[version-1].schema {
+		return fmt.Errorf("schema_drift %s", actual)
+	}
+	return nil
+}
+func Up(ctx context.Context, cfg *pgxpool.Config) (int, error) {
+	entries, err := sqlFiles.ReadDir(".")
+	if err != nil || len(entries) != len(release) {
+		return 0, errors.New("migration_manifest")
+	}
+	for i, r := range release {
+		b, e := sqlFiles.ReadFile(r.file)
+		if e != nil || entries[i].Name() != r.file || fmt.Sprintf("%x", sha256.Sum256(b)) != r.artifact {
+			return 0, errors.New("migration_digest")
+		}
+	}
+	// Acquire before Goose may create its ledger. Each physical connection must
+	// pass the same check, even if database/sql discards a broken connection.
+	db := stdlib.OpenDB(*cfg.ConnConfig, stdlib.OptionAfterConnect(func(ctx context.Context, c *pgx.Conn) (failure error) {
+		defer func() {
+			if failure != nil {
+				failure = errors.Join(failure, c.Close(context.Background()))
+			}
+		}()
+		if e := cfg.AfterConnect(ctx, c); e != nil {
+			return e
+		}
+		if _, e := c.Exec(ctx, "SET ROLE hisuda_owner; SELECT pg_advisory_lock(827419024)"); e != nil {
+			return e
+		}
+		return check(ctx, c)
+	}))
+	db.SetMaxOpenConns(1)
+	defer db.Close()
+	p, e := goose.NewProvider(goose.DialectPostgres, db, sqlFiles)
+	if e != nil {
+		return 0, e
+	}
+	applied, e := p.Up(ctx)
+	if e != nil {
+		return 0, e
+	}
+	var actual string
+	if e = db.QueryRowContext(ctx, fingerprint).Scan(&actual); e != nil {
+		return 0, e
+	}
+	if actual != release[len(release)-1].schema {
+		return 0, fmt.Errorf("schema_drift %s", actual)
+	}
+	return len(applied), nil
+}
+
+// Driver diagnostics can contain SQL and connection settings.
+func Reason(err error) string {
+	for _, s := range []string{"schema_drift", "unsupported_database_version", "unknown_database", "migration_manifest", "migration_digest", "database_identity_rejected"} {
+		if strings.Contains(err.Error(), s) {
+			return s
+		}
+	}
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) {
+		return "sqlstate=" + pg.Code
+	}
+	return "connection_or_migration_error"
+}

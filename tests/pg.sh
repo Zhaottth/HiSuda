@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Run a command against a fresh, disposable PG18 instance. No ambient credentials.
+set -euo pipefail
+umask 077
+unset PGPASSWORD PGSERVICE PGOPTIONS PGHOSTADDR PGPASSFILE PGSSLMODE
+export PGHOST=127.0.0.1 PGPORT=57362 PGDATABASE=postgres PGUSER=hisuda_admin
+[[ $(postgres --version) = *' 18.'* ]]
+dir=$(mktemp -d)
+cleanup() {
+  if [[ -s $dir/data/postmaster.pid ]]; then pg_ctl -D "$dir/data" -m fast -w stop || return 1; fi
+  [[ $dir == /tmp/tmp.* && ! -L $dir ]] && rm -rf -- "$dir"
+}
+trap cleanup EXIT
+PGPASSWORD=$(openssl rand -hex 24)
+export PGPASSWORD
+echo "$PGPASSWORD" >"$dir/initial"
+initdb --auth=scram-sha-256 -D "$dir/data" -U "$PGUSER" --pwfile="$dir/initial" --no-locale -E UTF8 >/dev/null
+pg_ctl -D "$dir/data" -o "-p $PGPORT -k $dir -h 127.0.0.1 -c log_min_error_statement=panic -c log_min_messages=panic" -l "$dir/log" -w start
+psql -Xq -f deploy/bootstrap.sql
+for role in migrator api runtime; do
+  secret=$(openssl rand -hex 24)
+  echo "ALTER ROLE hisuda_$role PASSWORD '$secret'" | psql -Xq -v ON_ERROR_STOP=1
+  printf '127.0.0.1:%s:hisuda_test:hisuda_%s:%s\n' "$PGPORT" "$role" "$secret" >"$dir/$role"
+done
+unset PGPASSWORD secret PGUSER
+export PGDATABASE=hisuda_test HISUDA_TEST_DIR="$dir"
+export hisuda_test_database_url="postgresql://hisuda_runtime@127.0.0.1:$PGPORT/hisuda_test"
+owner() {
+  PGPASSFILE="$dir/migrator" PGOPTIONS='-c role=hisuda_owner' psql -Xq -v ON_ERROR_STOP=1 -U hisuda_migrator "$@"
+}
+migrate() {
+  HISUDA_MIGRATION_PASSWORD=$(cut -d: -f5 "$dir/migrator") "$@" migrate --config deploy/dev.toml
+}
+go build -mod=readonly -o "$dir/hisuda" ./cmd/hisuda
+owner -c "comment on database hisuda_test is null"
+if migrate "$dir/hisuda" 2>"$dir/target"; then exit 1; fi
+grep -q database_identity_rejected "$dir/target"
+owner -c "comment on database hisuda_test is 'hisuda v2 isolated test'"
+owner -c 'create table public.unrecognized(id int)'
+if migrate "$dir/hisuda" 2>"$dir/rejected"; then exit 1; fi
+[[ $(owner -Atc "select to_regclass('public.goose_db_version') is null") == t ]]
+owner -c 'drop table public.unrecognized'
+if [[ ${1:-} == rollback ]]; then
+  owner -c "revoke create on database hisuda_test from hisuda_owner"
+  if migrate "$dir/hisuda" 2>"$dir/failure"; then exit 1; fi
+  grep -q 42501 "$dir/failure"
+  [[ $(owner -Atc "select to_regnamespace('app') is null and not exists(select from public.goose_db_version where version_id>0)") == t ]]
+  echo "DDL rejected, no schema or applied version"
+  exit 0
+fi
+migrate "$dir/hisuda" >"$dir/first" &
+a=$!
+migrate "$dir/hisuda" >"$dir/second" &
+b=$!
+wait "$a"
+wait "$b"
+cat "$dir/first" "$dir/second"
+[[ $(grep -h -c 'applied=0$' "$dir/first" "$dir/second" | sort | paste -sd, -) == 0,1 ]]
+[[ $(migrate go run ./cmd/hisuda) == 'hisuda_test applied=0' ]]
+owner <<'SQL'
+BEGIN;
+DO $$
+DECLARE u uuid; t uuid; other uuid;
+BEGIN
+ INSERT INTO app.users(realm,display_name,locale,timezone,state) VALUES('customer','test','en','UTC','active') RETURNING id INTO u;
+ INSERT INTO app.tenants(kind,owner_user_id,name,state) VALUES('personal',u,'one','active') RETURNING id INTO t;
+ INSERT INTO app.tenants(kind,owner_user_id,name,state) VALUES('personal',u,'two','active') RETURNING id INTO other;
+ INSERT INTO app.tenant_members(tenant_id,user_id,role,state) VALUES(t,u,'owner','active');
+ BEGIN
+  INSERT INTO app.bots(tenant_id,owner_user_id,name,persona,avatar) VALUES(other,u,'test','','');
+  RAISE EXCEPTION 'cross-tenant bot';
+ EXCEPTION WHEN foreign_key_violation THEN NULL;
+ END;
+END $$;
+ROLLBACK;
+SQL
+for role in api runtime; do
+  PGPASSFILE="$dir/$role" psql "${hisuda_test_database_url/hisuda_runtime/hisuda_$role}" -X -v ON_ERROR_STOP=1 -f tests/sql/t06_01.sql
+done
+export HISUDA_RUNTIME_PASSWORD HISUDA_API_PASSWORD
+HISUDA_RUNTIME_PASSWORD=$(cut -d: -f5 "$dir/runtime")
+HISUDA_API_PASSWORD=$(cut -d: -f5 "$dir/api")
+go test -v -count=1 -run '^TestT0601$' ./internal/runtime
+if (($#)); then "$@"; fi
+owner -c 'alter table app.bots add column unexpected int'
+if migrate "$dir/hisuda" 2>"$dir/drift"; then exit 1; fi
+owner -c 'alter table app.bots drop column unexpected; insert into public.goose_db_version(version_id,is_applied) values(999,true)'
+if migrate "$dir/hisuda" 2>"$dir/version"; then exit 1; fi
+echo 'drift and unknown version rejected'
