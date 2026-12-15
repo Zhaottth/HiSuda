@@ -168,3 +168,16 @@ try {
 - 开发中外层原稿于 20:49:50 更新为 8,798 行，SHA-256 `0388121339d46d7339f55f85e9c1dfb38f7fb649806bb5eb1a5346760e8e8241`。已复核当前原稿 §25.1、§25.3、三卡、依赖行和 §27.3，要求不变。两份索引记录的摘要均早于此版。未修改蓝图、开发机脚本或既有密钥。
 - 仅本地开发域。未验 T05 在途取消、插话与追加、T06 持久化、产品身份与账务、F02/F04 整体和 §27.9.1 跨批联合验收。WSL 本批只跑离线验证。短答在单次读取下仍可能被判为流未验证。
 - 本地回退依次 `git revert <T04.02提交>`、`git revert 309d661`、`git revert 4cf6810`，清除开发开关并重新构建。未推送、部署或创建 CI。下一批 **V2-03** 从已具备 T04.02 前置的 T05.01 开始，依次 T05.02、T05.03。
+
+## V2-03 取消、插话与追加
+
+基线 `61199632d097b29ec56d5d40ef5873992fc37eae`（`main` 已快进至此，`v2-03` 另含根目录交接文档提交 `0b27b41`）。对照外层最新 8,798 行原稿（SHA-256 `0388121339d46d7339f55f85e9c1dfb38f7fb649806bb5eb1a5346760e8e8241`）核对 `T05.01–T05.03` 任务卡、依赖与 §6.3、§6.9、§6.10、§23.4–23.5。沿用本机 Windows amd64、Go 1.27.5、既有 `go.mod` 摘要、LLVM-MinGW、配置 `openai-astra-chat-low-v1` 及受限测试密钥；无新依赖、无数据库、无部署或 CI。定位本批各提交用 `git log --format="%H %s" --grep="^T05\."`。
+
+### T05.01 取消正在进行的请求和工具 · pass
+
+- 已核验前置 `T04.02〔all〕`。修改 `internal/runtime/{model,tools,agent}.go` 与本说明，新增 `internal/runtime/{t05_01_test,t05_01_tool_test}.go`。进程内新增 `CancellationScope`、`TerminationReason`（`user_canceled` / `timeout` / `revoked`）与 `TerminationError`（同时保留 `context.Canceled` / `context.DeadlineExceeded` 及底层供应商错误），统一贯穿 `RunAgent`、provider 请求、流式接收器与工具派发。
+- 每次模型请求和工具派发前检查取消范围；在途工具超时或收到取消后若超出宽限仍无法证实外部已停，诚实返回 `ToolOutcome{Status:"Unknown", Executed:true}` 而非伪造成功或静默吞错；取消后立即停止转发后续增量且不再发下一模型请求。
+- 2026-12-15 21:10:59–21:11:04 +08:00，`HISUDA_LIVE=T05.01`，`go test -v -count=1 -run '^TestT0501$' ./...` 退出 0，离线子测试与两项真实 OpenAI 用例均通过：
+  - `live_user_cancel`：本地 `f43a7f8dc8d746a667af4bc6f5fcf7b4` / 供应商 `req_6da41cb9581a4e92a98ef84425037125`（`chatcmpl-EvMbuhUAreoCKIViS8VhkjcIxppaE`，`gpt-6.3-astra`），收到 2 片真实增量后由用户取消，耗时 4.064 秒，终态 `state=canceled termination=user_canceled usage=unknown`，取消后 0 新增增量、0 后续请求，历史仅留已接纳用户输入。
+  - `live_timeout`：本地 `10c10464c1962baf3ad0f9f288a47328`（900 ms 期限，未到供应商首响即超时，无供应商 ID），耗时 0.901 秒，终态 `state=canceled termination=timeout usage=unknown`，与 `user_canceled` 可明确区分，0 后续请求。
+- 以上 2 次实测均在流结束前中止，供应商未回传终帧用量，用量保留 `unknown`、实扣费用未核账（账单以供应商实际计费为准）。同期 `go vet ./...`、`go test -race -v -count=1 ./...` 退出 0。未验证跨进程取消、真实外部写工具核查及 F06 完整产品控制路径。回退用 `git revert <T05.01提交>`；下一项 `T05.02` 前置已满足。

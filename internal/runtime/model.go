@@ -3,10 +3,12 @@ package runtime
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -31,9 +33,198 @@ type ModelDelta struct {
 	At     time.Time
 }
 
+type TerminationReason string
+
+const (
+	TerminationNone         TerminationReason = ""
+	TerminationUserCanceled TerminationReason = "user_canceled"
+	TerminationTimeout      TerminationReason = "timeout"
+	TerminationRevoked      TerminationReason = "revoked"
+)
+
+// TerminationError carries a typed termination reason while preserving
+// context.Canceled / context.DeadlineExceeded and provider error matching.
+type TerminationError struct {
+	Reason TerminationReason
+	Err    error
+}
+
+func (e *TerminationError) Error() string {
+	if e.Err != nil {
+		return e.Err.Error()
+	}
+	return string(e.Reason)
+}
+
+func (e *TerminationError) Unwrap() []error {
+	base := context.Canceled
+	if e.Reason == TerminationTimeout {
+		base = context.DeadlineExceeded
+	}
+	if e.Err == nil {
+		return []error{base}
+	}
+	if errors.Is(e.Err, base) {
+		return []error{e.Err}
+	}
+	return []error{e.Err, base}
+}
+
+func TerminationReasonOf(err error) TerminationReason {
+	if err == nil {
+		return TerminationNone
+	}
+	var te *TerminationError
+	if errors.As(err, &te) && te.Reason != TerminationNone {
+		return te.Reason
+	}
+	var me *ModelError
+	if errors.As(err, &me) {
+		switch me.Code {
+		case "canceled":
+			return TerminationUserCanceled
+		case "total_timeout", "connect_timeout", "tool_timeout":
+			return TerminationTimeout
+		case "revoked":
+			return TerminationRevoked
+		}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return TerminationTimeout
+	}
+	if errors.Is(err, context.Canceled) {
+		return TerminationUserCanceled
+	}
+	return TerminationNone
+}
+
+// CancellationScope is the in-process unified cancellation and deadline token
+// passed across RunAgent, providers, and tools. The first termination wins.
+type CancellationScope struct {
+	ctx      context.Context
+	cancel   context.CancelCauseFunc
+	dcancel  context.CancelFunc
+	deadline time.Time
+	mu       sync.Mutex
+	reason   TerminationReason
+	closed   bool
+}
+
+func NewCancellationScope(parent context.Context, deadline time.Time) *CancellationScope {
+	if parent == nil {
+		parent = context.Background()
+	}
+	dctx := parent
+	dcancel := func() {}
+	if !deadline.IsZero() {
+		dctx, dcancel = context.WithDeadlineCause(parent, deadline, &TerminationError{
+			Reason: TerminationTimeout,
+			Err:    context.DeadlineExceeded,
+		})
+	}
+	ctx, cancel := context.WithCancelCause(dctx)
+	eff, _ := ctx.Deadline()
+	return &CancellationScope{ctx: ctx, cancel: cancel, dcancel: dcancel, deadline: eff}
+}
+
+func (s *CancellationScope) Context() context.Context { return s.ctx }
+
+func (s *CancellationScope) Deadline() (time.Time, bool) {
+	return s.deadline, !s.deadline.IsZero()
+}
+
+func (s *CancellationScope) Child(deadline time.Time) *CancellationScope {
+	return NewCancellationScope(s.ctx, deadline)
+}
+
+func (s *CancellationScope) Cancel(reason TerminationReason) {
+	if s == nil {
+		return
+	}
+	if reason == TerminationNone {
+		reason = TerminationUserCanceled
+	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.cancel(&TerminationError{Reason: reason, Err: context.Canceled})
+	if s.reason == TerminationNone {
+		s.reason = reasonFromContext(s.ctx)
+	}
+	s.mu.Unlock()
+}
+
+func (s *CancellationScope) CancelUser() { s.Cancel(TerminationUserCanceled) }
+
+func (s *CancellationScope) Revoke() { s.Cancel(TerminationRevoked) }
+
+// Close releases scope timers after normal completion without turning a
+// completed scope into a canceled one.
+func (s *CancellationScope) Close() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if !s.closed {
+		if s.reason == TerminationNone {
+			s.reason = reasonFromContext(s.ctx)
+		}
+		s.closed = true
+	}
+	s.mu.Unlock()
+	s.cancel(nil)
+	s.dcancel()
+}
+
+func (s *CancellationScope) Reason() TerminationReason {
+	if s == nil {
+		return TerminationNone
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.reason != TerminationNone {
+		return s.reason
+	}
+	if s.closed {
+		return TerminationNone
+	}
+	return reasonFromContext(s.ctx)
+}
+
+func (s *CancellationScope) Err() error {
+	return terminationErr(s.Reason(), nil)
+}
+
+func reasonFromContext(ctx context.Context) TerminationReason {
+	if ctx == nil || ctx.Err() == nil {
+		return TerminationNone
+	}
+	if reason := TerminationReasonOf(context.Cause(ctx)); reason != TerminationNone {
+		return reason
+	}
+	return TerminationReasonOf(ctx.Err())
+}
+
+func terminationErr(reason TerminationReason, cause error) error {
+	if reason == TerminationNone {
+		return cause
+	}
+	if cause == nil {
+		if reason == TerminationTimeout {
+			cause = context.DeadlineExceeded
+		} else {
+			cause = context.Canceled
+		}
+	}
+	return &TerminationError{Reason: reason, Err: cause}
+}
+
 type ModelEnd struct {
 	ModelReply
 	State                string
+	Termination          TerminationReason
 	First, Last          time.Time
 	Fragments, TextReads int
 }

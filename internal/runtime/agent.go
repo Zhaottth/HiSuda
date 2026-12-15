@@ -45,12 +45,13 @@ type Entry struct {
 
 // AgentState has one owner, the session's synchronous RunAgent caller.
 type AgentState struct {
-	model        ModelInterface
-	sessionID    string
-	tool         registeredTool
-	toolsEnabled bool
-	history      []Entry
-	inputSeq     int
+	model           ModelInterface
+	sessionID       string
+	tool            registeredTool
+	toolsEnabled    bool
+	toolCancelGrace time.Duration
+	history         []Entry
+	inputSeq        int
 }
 
 func NewAgent(model ModelInterface) *AgentState {
@@ -102,8 +103,8 @@ func (a *AgentState) project(req *ModelRequest, data TurnContext) error {
 // RunAgent accepts one input. A nil sink selects the same loop without streaming.
 // Preserve accepted input even when the provider fails or the stream is partial.
 func (a *AgentState) RunAgent(ctx context.Context, text string, data TurnContext, emit func(ModelDelta) error) ([]ModelEnd, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if reason := reasonFromContext(ctx); reason != TerminationNone {
+		return nil, terminationErr(reason, nil)
 	}
 	if a.inputSeq >= maxTurns {
 		return nil, &ModelError{"turn_limit_exceeded"}
@@ -114,13 +115,22 @@ func (a *AgentState) RunAgent(ctx context.Context, text string, data TurnContext
 	}
 	a.inputSeq++
 	a.history = append(a.history, Entry{InputSeq: a.inputSeq, InputID: req.spec.InputIDs[0], Message: req.spec.Messages[0]})
-	ctx, cancel := context.WithDeadline(ctx, req.spec.Deadline)
-	defer cancel()
-	deadline, _ := ctx.Deadline()
+	scope := NewCancellationScope(ctx, req.spec.Deadline)
+	defer scope.Close()
+	deadline, _ := scope.Deadline()
+	var sink func(ModelDelta) error
+	if emit != nil {
+		sink = func(d ModelDelta) error {
+			if err := scope.Err(); err != nil {
+				return err
+			}
+			return emit(d)
+		}
+	}
 	var receipts []ModelEnd
 	var continuation string
 	for {
-		if err := ctx.Err(); err != nil {
+		if err := scope.Err(); err != nil {
 			return receipts, err
 		}
 		req.spec.Deadline = deadline
@@ -132,23 +142,36 @@ func (a *AgentState) RunAgent(ctx context.Context, text string, data TurnContext
 			req.spec.Messages[len(req.spec.Messages)-2].Call.Continuation = continuation
 		}
 		pinned := a.tool.spec
-		end, err := a.request(ctx, req, emit)
+		end, err := a.request(scope, req, sink)
 		continuation = end.Call.Continuation
 		end.Call.Continuation = ""
-		receipts = append(receipts, end)
 		if err != nil {
+			if reason := scope.Reason(); reason != TerminationNone {
+				end.State = "canceled"
+				end.Termination = reason
+				err = terminationErr(reason, err)
+			} else if reason := TerminationReasonOf(err); reason != TerminationNone {
+				end.Termination = reason
+			}
+			receipts = append(receipts, end)
 			return receipts, err
 		}
 		if end.RequestID != req.spec.RequestID || end.State != "completed" {
+			receipts = append(receipts, end)
 			return receipts, &ModelError{"invalid_response"}
 		}
 		if end.FinishReason == "stop" && end.Call == (ToolCall{}) && strings.TrimSpace(end.Text) != "" {
-			if err := ctx.Err(); err != nil {
-				return receipts, err
+			if reason := scope.Reason(); reason != TerminationNone {
+				end.State = "canceled"
+				end.Termination = reason
+				receipts = append(receipts, end)
+				return receipts, terminationErr(reason, nil)
 			}
+			receipts = append(receipts, end)
 			a.history = append(a.history, Entry{RequestID: end.RequestID, Message: Message{Role: "assistant", Content: end.Text}})
 			return receipts, nil
 		}
+		receipts = append(receipts, end)
 		if end.FinishReason != "tool_calls" || !a.toolsEnabled || end.Text != "" ||
 			!validCall(end.Call) {
 			return receipts, &ModelError{"invalid_response"}
@@ -157,12 +180,15 @@ func (a *AgentState) RunAgent(ctx context.Context, text string, data TurnContext
 		if len(receipts) != 1 {
 			return receipts, &ModelError{"tool_limit_exceeded"}
 		}
-		result := a.executeTool(ctx, req.spec.RunID, end.RequestID, pinned, end.Call)
+		result := a.executeTool(scope.Context(), req.spec.RunID, end.RequestID, pinned, end.Call)
 		body, _ := json.Marshal(result)
 		a.history = append(a.history,
 			Entry{RequestID: end.RequestID, Message: Message{Role: "assistant", Call: end.Call}},
 			Entry{RequestID: end.RequestID, Message: Message{Role: "tool", ToolCallID: end.Call.ID, Content: string(body)}},
 		)
+		if err := scope.Err(); err != nil {
+			return receipts, err
+		}
 		req = newRequest(newID(), req.spec.RunID, nil, nil)
 	}
 }
@@ -172,11 +198,16 @@ func validCall(call ToolCall) bool {
 		len(call.Arguments) <= 4096 && utf8.ValidString(call.Arguments) && json.Valid([]byte(call.Arguments))
 }
 
-func (a *AgentState) request(ctx context.Context, req *ModelRequest, emit func(ModelDelta) error) (ModelEnd, error) {
+func (a *AgentState) request(scope *CancellationScope, req *ModelRequest, emit func(ModelDelta) error) (ModelEnd, error) {
 	if emit != nil {
-		return a.model.Stream(ctx, req, emit)
+		end, err := a.model.Stream(scope.Context(), req, emit)
+		if reason := scope.Reason(); reason != TerminationNone {
+			end.State = "canceled"
+			end.Termination = reason
+		}
+		return end, err
 	}
-	reply, err := a.model.Complete(ctx, req)
+	reply, err := a.model.Complete(scope.Context(), req)
 	end := ModelEnd{ModelReply: reply, State: "failed"}
 	if err == nil {
 		if end.FinishReason == "length" {
@@ -184,6 +215,9 @@ func (a *AgentState) request(ctx context.Context, req *ModelRequest, emit func(M
 			return end, &ModelError{"truncated"}
 		}
 		end.State = "completed"
+	} else if reason := scope.Reason(); reason != TerminationNone {
+		end.State = "canceled"
+		end.Termination = reason
 	}
 	return end, err
 }

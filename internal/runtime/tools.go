@@ -13,9 +13,10 @@ import (
 )
 
 const (
-	maxArgumentBytes       = 256
-	maxFactor        int64 = 1_000_000
-	maxProduct             = maxFactor * maxFactor
+	maxArgumentBytes        = 256
+	maxFactor         int64 = 1_000_000
+	maxProduct              = maxFactor * maxFactor
+	defaultCancelGrace      = 25 * time.Millisecond
 )
 
 // Value-only spec: each model request pins its own immutable copy. The local
@@ -59,8 +60,9 @@ type factors struct {
 // Only the local registry issues this permit, after exact schema validation.
 type toolPermit struct {
 	ToolCallContext
-	spec ToolSpec
-	args factors
+	spec  ToolSpec
+	args  factors
+	scope *CancellationScope
 }
 
 type ToolHandler func(context.Context, toolPermit) ToolOutcome
@@ -132,45 +134,100 @@ func decodeFactors(raw string) (factors, bool) {
 	return args, err == io.EOF
 }
 
+func (a *AgentState) cancelGrace() time.Duration {
+	if a.toolCancelGrace > 0 {
+		return a.toolCancelGrace
+	}
+	return defaultCancelGrace
+}
+
 func (a *AgentState) executeTool(parent context.Context, run, request string, pinned ToolSpec, call ToolCall) ToolOutcome {
 	tool := a.tool
 	if tool.handle == nil || call.Name != tool.spec.Name || pinned != tool.spec ||
 		run == "" || request == "" || call.ID == "" || a.sessionID == "" {
 		return ToolOutcome{Status: "Denied", Code: "tool_not_permitted"}
 	}
-	ctx, cancel := context.WithTimeout(parent, pinned.Timeout)
-	defer cancel()
+	// Never dispatch after cancellation, revocation, or deadline expiry.
+	if reason := reasonFromContext(parent); reason != TerminationNone {
+		return stoppedTool(reason)
+	}
 	args, ok := decodeFactors(call.Arguments)
 	if !ok {
 		return ToolOutcome{Status: "KnownFailure", Code: "invalid_arguments"}
 	}
+	toolScope := NewCancellationScope(parent, time.Now().Add(pinned.Timeout))
+	defer toolScope.Close()
+	if reason := toolScope.Reason(); reason != TerminationNone {
+		return stoppedTool(reason)
+	}
 	canonical, _ := json.Marshal(args)
 	permit := toolPermit{
 		ToolCallContext: ToolCallContext{SessionID: a.sessionID, RunID: run, RequestID: request, CallID: call.ID, Version: pinned.Version, ArgsDigest: digest(string(canonical))},
-		spec:            pinned, args: args,
+		spec:            pinned, args: args, scope: toolScope,
 	}
-	if ctx.Err() != nil {
-		return stopped(ctx)
+	done := make(chan ToolOutcome, 1)
+	go func() {
+		done <- tool.handle(toolScope.Context(), permit)
+	}()
+	var result ToolOutcome
+	select {
+	case result = <-done:
+	case <-toolScope.Context().Done():
+		// Allow cooperative handlers to report their real outcome; if stop
+		// cannot be confirmed promptly, surface Unknown instead of fake stop.
+		timer := time.NewTimer(a.cancelGrace())
+		select {
+		case result = <-done:
+			timer.Stop()
+		case <-timer.C:
+			return ToolOutcome{Status: "Unknown", Code: toolCancelCode(toolScope.Reason()), Executed: true}
+		}
 	}
-	result := tool.handle(ctx, permit)
-	if result.Status == "Completed" && (!result.Executed || result.Data == nil || result.Code != "" ||
-		result.Data.Product < -maxProduct || result.Data.Product > maxProduct) {
+	switch result.Status {
+	case "Completed":
+		if !result.Executed || result.Data == nil || result.Code != "" ||
+			result.Data.Product < -maxProduct || result.Data.Product > maxProduct {
+			return ToolOutcome{Status: "KnownFailure", Code: "invalid_result", Executed: result.Executed}
+		}
+		return result
+	case "Unknown":
+		if result.Code == "" {
+			if reason := toolScope.Reason(); reason != TerminationNone {
+				result.Code = toolCancelCode(reason)
+			} else {
+				result.Code = "external_stop_unverified"
+			}
+		}
+		result.Data = nil
+		return result
+	case "Denied", "KnownFailure", "Pending", "NeedsInput":
+		return result
+	default:
+		if reason := toolScope.Reason(); reason != TerminationNone {
+			return ToolOutcome{Status: "Unknown", Code: toolCancelCode(reason), Executed: result.Executed}
+		}
 		return ToolOutcome{Status: "KnownFailure", Code: "invalid_result", Executed: result.Executed}
 	}
-	return result
 }
 
-func stopped(ctx context.Context) ToolOutcome {
-	code := "canceled"
-	if ctx.Err() == context.DeadlineExceeded {
-		code = "tool_timeout"
+func toolCancelCode(reason TerminationReason) string {
+	switch reason {
+	case TerminationTimeout:
+		return "tool_timeout"
+	case TerminationRevoked:
+		return "revoked"
+	default:
+		return "canceled"
 	}
-	return ToolOutcome{Status: "KnownFailure", Code: code}
+}
+
+func stoppedTool(reason TerminationReason) ToolOutcome {
+	return ToolOutcome{Status: "KnownFailure", Code: toolCancelCode(reason)}
 }
 
 func multiply(ctx context.Context, p toolPermit) ToolOutcome {
-	if ctx.Err() != nil {
-		return stopped(ctx)
+	if reason := reasonFromContext(ctx); reason != TerminationNone {
+		return stoppedTool(reason)
 	}
 	return ToolOutcome{Status: "Completed", Data: &product{Product: p.args.A * p.args.B}, Executed: true}
 }
