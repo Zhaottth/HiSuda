@@ -431,11 +431,25 @@ func (a *AgentState) RunAgent(ctx context.Context, text string, data TurnContext
 	return a.run(ctx, req, data, emit, false)
 }
 
-func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContext, emit func(ModelDelta) error, answerOnly bool) ([]ModelEnd, error) {
+func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContext, emit func(ModelDelta) error, answerOnly bool) (ends []ModelEnd, failure error) {
 	scope := NewCancellationScope(ctx, req.spec.Deadline)
 	defer scope.Close()
 	deadline, _ := scope.Deadline()
 	runID := req.spec.RunID
+	if s := a.store; s != nil {
+		runID = s.run
+		stop := s.watch(scope)
+		defer func() {
+			stop()
+			action := "succeeded"
+			if failure != nil {
+				action = "interrupted"
+			}
+			if e := s.end(action); e != nil && failure == nil {
+				failure = e
+			}
+		}()
+	}
 	var receipts []ModelEnd
 	var continuation string
 
@@ -465,6 +479,9 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 				}
 			}
 			req.spec.Deadline = deadline
+			if s := a.store; s != nil {
+				req.spec.RootID, req.spec.RunID = s.root, runID
+			}
 			if err := a.project(req, data); err != nil {
 				return receipts, err
 			}

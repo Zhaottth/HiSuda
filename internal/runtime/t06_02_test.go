@@ -107,11 +107,10 @@ func TestT0602(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if b, e := openAgent(ctx, cfg.Database, m); e == nil {
-		b.store.close()
-		t.Fatal("second writer")
-	} else if !strings.Contains(e.Error(), "55P03") {
+	if b, e := openAgent(ctx, cfg.Database, m); e != nil {
 		t.Fatal(e)
+	} else {
+		b.store.close()
 	}
 	a.inputKey = "fixed"
 	ends, e := a.RunAgent(ctx, "calculate", TurnContext{}, nil)

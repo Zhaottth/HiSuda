@@ -113,14 +113,13 @@ func (d *Database) Connection(role string) (*pgxpool.Config, error) {
 	return c, nil
 }
 
-// One pinned physical connection owns the local writer lock. A failed write
-// poisons this view until a new connection reloads committed facts.
 type historyStore struct {
-	pool            *pgxpool.Pool
-	conn            *pgxpool.Conn
-	mu              sync.Mutex
-	epoch, revision int64
-	failed          bool
+	pool              *pgxpool.Pool
+	worker, run, root string
+	generation        int64
+	mu                sync.Mutex
+	epoch, revision   int64
+	failed            bool
 }
 
 var errInputReplay = errors.New("input_replayed")
@@ -144,9 +143,7 @@ func (f fact) key() string {
 }
 
 func (s *historyStore) close() {
-	if s.conn != nil {
-		s.conn.Release()
-	}
+	s.end("interrupted")
 	s.pool.Close()
 }
 
@@ -161,10 +158,8 @@ func openAgent(ctx context.Context, d *Database, model ModelInterface) (*AgentSt
 	}
 	s := &historyStore{pool: p}
 	a := NewAgent(model)
-	s.conn, e = p.Acquire(ctx)
-	if e == nil {
-		e = s.conn.QueryRow(ctx, "select * from run.open_main()").Scan(&a.sessionID, &s.epoch, &s.revision)
-	}
+	s.worker = newID()
+	e = p.QueryRow(ctx, "select * from run.open_main()").Scan(&a.sessionID, &s.epoch, &s.revision)
 	if e != nil {
 		s.close()
 		return nil, dbFailure("open_main", e)
@@ -199,18 +194,24 @@ func (s *historyStore) append(ctx context.Context, f fact) (bool, error) {
 	if s.failed {
 		return false, errors.New("history_reload_required")
 	}
-	var rev int64
-	var replay bool
-	// A single statement is the entire transaction. Scan includes command completion.
-	e = s.conn.QueryRow(ctx, "select * from run.append_history($1,$2,$3,$4)", s.epoch, s.revision, f.key(), payload).Scan(&rev, &replay)
+	if f.Kind == "user_input" {
+		var ev *string
+		var replay bool
+		e = s.pool.QueryRow(ctx, "select * from run.submit_input($1,$2,$3,$4)", payload, optional(s.run), s.worker, s.generation).Scan(&ev, &replay)
+		if e != nil {
+			return false, dbFailure("submit", e)
+		}
+		if replay {
+			return true, nil
+		}
+		return false, s.admit(ctx, *ev, "")
+	}
+	e = s.pool.QueryRow(ctx, "select run.append_history($1,$2,$3,$4,$5,$6)", s.run, s.worker, s.generation, s.revision, f.key(), payload).Scan(&s.revision)
 	if e != nil {
 		s.failed = true
-		return false, dbFailure("append_history", e)
+		return false, dbFailure("append", e)
 	}
-	if !replay {
-		s.revision = rev
-	}
-	return replay, nil
+	return false, nil
 }
 
 func (s *historyStore) record(f fact) error {
@@ -224,13 +225,13 @@ func (s *historyStore) record(f fact) error {
 		return e
 	}
 	if replay {
-		return errors.New("history_already_committed")
+		return errInputReplay
 	}
 	return nil
 }
 
 func (s *historyStore) load(ctx context.Context, a *AgentState) error {
-	rows, e := s.conn.Query(ctx, "select * from run.read_main()")
+	rows, e := s.pool.Query(ctx, "select * from run.read_main()")
 	if e != nil {
 		return dbFailure("read_main", e)
 	}

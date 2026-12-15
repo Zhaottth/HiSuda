@@ -50,7 +50,15 @@ if [[ ${1:-} == rollback ]]; then
   echo "DDL rejected, no schema or applied version"
   exit 0
 fi
-if [[ ${1:-} == upgrade ]]; then
+if [[ ${1:-} == history ]]; then
+  mkdir "$dir/v2"
+  git archive 692d626 | tar -C "$dir/v2" -xf -
+  (cd "$dir/v2" && go build -mod=readonly -o "$dir/previous" ./cmd/hisuda)
+  [[ $(migrate "$dir/previous") == 'hisuda_test applied=2' ]]
+  (cd "$dir/v2" && HISUDA_RUNTIME_PASSWORD=$(cut -d: -f5 "$dir/runtime") go test -count=1 -run '^TestT0602$' ./internal/runtime)
+  before=$(owner -Atc "select string_agg(body_hash,',' order by seq) from run.history_entries")
+  shift
+elif [[ ${1:-} == upgrade ]]; then
   mkdir "$dir/v1"
   git archive 18be170 | tar -C "$dir/v1" -xf -
   (cd "$dir/v1" && go build -mod=readonly -o "$dir/baseline" ./cmd/hisuda)
@@ -90,6 +98,10 @@ export HISUDA_RUNTIME_PASSWORD HISUDA_API_PASSWORD
 HISUDA_RUNTIME_PASSWORD=$(cut -d: -f5 "$dir/runtime")
 HISUDA_API_PASSWORD=$(cut -d: -f5 "$dir/api")
 go test -v -count=1 -run '^TestT0601$' ./internal/runtime
+if [[ -n ${before:-} ]]; then
+  [[ $(owner -Atc "select string_agg(body_hash,',' order by seq) from run.history_entries") == "$before" ]]
+  echo "v2 history unchanged"
+fi
 # No pending input must never trigger an empty model request.
 if "$dir/hisuda" chat --config deploy/dev.toml --resume </dev/null 2>"$dir/nothing"; then exit 1; fi
 grep -qx nothing_pending "$dir/nothing"

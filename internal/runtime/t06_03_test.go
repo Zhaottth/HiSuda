@@ -96,6 +96,7 @@ func crashAfter(t *testing.T, stage string) {
 	if !errors.As(cmd.Wait(), &killed) || ctx.Err() != nil || killed.ProcessState.Exited() {
 		t.Fatal("no forced termination")
 	}
+	expireOwner(t)
 	t.Log("killed after", stage)
 }
 
@@ -172,16 +173,18 @@ func TestT0603(t *testing.T) {
 	if !slices.Equal(ids[base:], []string{"accept", "gap", "interrupt", "later", "paired"}) {
 		t.Fatal("incorrect order", ids)
 	}
+	if _, _, e := a.steering.enqueue("stale", "synthetic", "direct"); e != nil {
+		t.Fatal(e)
+	}
 	ownerSQL(t, "update run.sessions set writer_epoch=writer_epoch+1 where kind='main'")
-	if _, e := a.RunAgent(ctx, "expired", TurnContext{}, nil); e == nil || !strings.Contains(e.Error(), "HS002") || m.calls != 3 {
+	if e := a.store.step("renew"); e == nil || !strings.Contains(e.Error(), "HS002") || m.calls != 3 {
 		t.Fatal("stale writer", e)
 	}
 	a.store.close()
+	expireOwner(t)
 	lost := testAgent(t, m)
-	if err := lost.store.conn.Conn().Close(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := lost.RunAgent(ctx, "disconnected", TurnContext{}, nil); err == nil || m.calls != 3 {
+	lost.store.pool.Close()
+	if err := lost.store.step("renew"); err == nil || m.calls != 3 {
 		t.Fatal("disconnected write accepted")
 	}
 	lost.store.close()

@@ -306,3 +306,11 @@ bash tests/pg.sh upgrade go test -race -count=1 -v -run '^TestT060[23]$' ./inter
 Windows amd64 与 WSL linux/amd64 最终均执行 `go mod verify`、`go build -mod=readonly -o <临时文件> ./cmd/hisuda`、`go run ./cmd/hisuda --help`、`go vet ./...`、`go test -json -count=1 ./...`、`go test -race -count=3 -shuffle=on ./...`，退出 0。两端各 148 个测试及子测试通过，10 个跳过，0 个失败。三张 PG 卡已在隔离库另验，7 个原模型入口未启用。T06.02 两次真实外发证据独立列于上文。Windows 本机 PG 未验。无用户界面改动。
 
 以 `git log --oneline e989b61..HEAD` 定位三项本地提交。代码回退按 T06.03、T06.02、T06.01 逆序逐个 git revert 并重建隔离库，已发生外发和授权删除不可撤销。不推送、不部署、不建 CI。停在 V2-04。下一批 **V2-05**，T07.01 在核实 T06.03 后接入 RootScope、Event、Run 和租约，T07.02 与 T07.03 各依赖 T07.01，T07.04 依赖 T07.02。
+
+## V2-05 租约、调度与恢复
+
+基线 692d626，codex/v2-05。沿用 V2-04 蓝图、go.sum、开发身份、Go 1.27.5、WSL PG18.7 与模型配置。限定 runtime、对应迁移及测试，必要接线限现有 Agent、恢复、配置、传输、CLI、PG 脚本和受影响回归。实际路径见各卡 git show --stat。回退按 T07 逆序 revert 并重建隔离库，不降级写旧库。
+
+### T07.01 · pass
+
+开工用 bash tests/pg.sh go test -v -count=1 -run '^TestT0603$' ./... 复验通过。schema 3，替换临时连接锁，独立短事务领取，按 §21.9 在同一准入事务取得 Bot 和 Session、生成 Run、记录输入及确认 Event，续租不改变历史头。修复 SQL 名称歧义、旧测试对连接失效的假设，历史升级回归显式开启原生乘法权限。WSL 同命令 TestT0701 及 history 模式加 -race，upgrade 模式 -race 的 TestT060[23]，Windows go test ./... 均退出 0。旧持有者拒写、双进程单写、未完成输入续接、丢失领取恢复、v2 历史不变、漂移及未知版本拒绝。无模型外发，子代理未验。下一项 T07.02。

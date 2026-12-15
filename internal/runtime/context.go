@@ -191,6 +191,9 @@ func (r *recovery) finish(a *AgentState, data []byte) error {
 
 // Re-enter the same loop without inserting a synthetic input or replaying a tool.
 func (a *AgentState) resume(ctx context.Context, emit func(ModelDelta) error) ([]ModelEnd, error) {
+	if err := a.recoverInput(ctx); err != nil {
+		return nil, err
+	}
 	if !a.needsResume {
 		return nil, errors.New("nothing_pending")
 	}
