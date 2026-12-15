@@ -109,3 +109,10 @@ $dev = "$env:LOCALAPPDATA\HiSuda\V2-01\hisuda-dev.ps1"
 - 同命令的适配器内存断言检查最终 JSON 类型。静态段 306 字节，SHA-256 `d624ab98d96faf86559d08c593924870b713154bb7de53ca180aef1f163c3f3c`，变更末条和时间时共用 410 字节，尾块标记偏移 340 / 415。快照、召回和时间只在当轮末尾出现。此时适配器尚未采集缓存子项，命中、节省率未知。
 - 审查修复了输入管道异常关闭时可能发送残行的问题。20:40:51–20:41:04，`go build -mod=readonly -o <临时输出> ./cmd/hisuda`、帮助、`go vet ./...`、`go test -race -count=1 -run '^(TestT0001|TestDevBoundaries|TestStream.*|TestAgentBoundaries|TestContextWire)$' ./...` 均退出 0。复验断管、超限、历史隔离、模型失败和多行入口。首次构建提示默认模块缓存不可写，改用工作区临时缓存离线重建成功。
 - 未验 F02 产品流程、持久恢复和正式计费。回退按依赖逆序 `git revert <本项提交>` 并重建，已发生的外发无法撤销。T04.01 的唯一前置已满足。
+
+### T04.01 注册原生纯计算工具 · pass
+
+- 前置 T03.01 已通过，基线 `4cf6810d71587420c6e37a0acd81595df8c6953c`。新增 internal/runtime/{tools,t04_01_test}.go，改 internal/runtime/{agent,model}.go 与 README。Agent 注册唯一工具 `multiply_integers` v1，输入与结果 schema 以 LF 连接的 SHA-256 为 `c23e3036fe1e48f7f4da14950bca21f595fc7cf42e4e1ca3cb8abad88c9fda58`。执行许可固定目录版本、调用身份和规范参数摘要。
+- 完整参数示例 `{"a":-7,"b":6}`，结果为 Completed，product 为 -42。两个十进制整数均在 ±1,000,000 以内，最大乘积绝对值 10¹²，参数最多 256 字节，工具上限 100 ms 且受上级期限约束。严格拒绝额外键、重复键、非整数和非规范数字类型。只在进程内计算，无 Shell、网络、外部计费或重试。
+- 20:43:18–23 和 20:43:37–38，`go test -v -count=1 -run '^TestT0401$' ./...` 退出 0，native/schema/permit/result 均实际运行。6 次真实计算，29 个拒绝或停止用例均未进入处理函数。另注入越界结果验证拒收。审查后锁定摘要，避免同版本 schema 漂移。`go vet ./...` 及 `go test -race -count=1 -run '^(TestT0401|TestAgentBoundaries|TestContextWire)$' ./...` 退出 0。
+- 外发 0、费用 0，无供应商关联 ID。尚未验证模型选择工具和 F04 产品授权、恢复。撤销后续依赖后 `git revert <本项提交>`。T04.02 另需核对 T02.01 真实流。

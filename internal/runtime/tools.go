@@ -1,0 +1,173 @@
+package runtime
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	maxArgumentBytes       = 256
+	maxFactor        int64 = 1_000_000
+	maxProduct             = maxFactor * maxFactor
+)
+
+// Value-only spec: each model request pins its own immutable copy. The local
+// pure tool has no targets, read/write resources, conflict keys or async job.
+type ToolSpec struct {
+	Name, Version, Description                         string
+	InputSchema, OutputSchema, SchemaDigest            string
+	Scope, Target, SideEffectClass, Executor, Metering string
+	Timeout                                            time.Duration
+	Idempotent, Async, Query, Cancel, Yield            bool
+}
+
+type ToolCall struct {
+	ID, Name, Arguments string
+}
+
+type ToolCallContext struct {
+	SessionID, RunID, RequestID, CallID string
+	Version, ArgsDigest                 string
+}
+
+type product struct {
+	Product int64 `json:"product"`
+}
+
+type ToolOutcome struct {
+	Status   string   `json:"status"`
+	Data     *product `json:"data,omitempty"`
+	Code     string   `json:"code,omitempty"`
+	Executed bool     `json:"executed"`
+}
+
+type factors struct {
+	A int64 `json:"a"`
+	B int64 `json:"b"`
+}
+
+// Only the local registry issues this permit, after exact schema validation.
+type toolPermit struct {
+	ToolCallContext
+	spec ToolSpec
+	args factors
+}
+
+type ToolHandler func(context.Context, toolPermit) ToolOutcome
+
+type registeredTool struct {
+	spec   ToolSpec
+	handle ToolHandler
+}
+
+func registerMultiply() registeredTool {
+	integer := fmt.Sprintf(`{"type":"integer","minimum":%d,"maximum":%d}`, -maxFactor, maxFactor)
+	input := fmt.Sprintf(`{"type":"object","properties":{"a":%s,"b":%s},"required":["a","b"],"additionalProperties":false}`, integer, integer)
+	output := fmt.Sprintf(`{"type":"object","properties":{"product":{"type":"integer","minimum":%d,"maximum":%d}},"required":["product"],"additionalProperties":false}`, -maxProduct, maxProduct)
+	return registeredTool{
+		spec: ToolSpec{
+			Name: "multiply_integers", Version: "1", Description: "Compute the exact product of integers a and b.",
+			InputSchema: input, OutputSchema: output, SchemaDigest: digest(input + "\n" + output),
+			Scope: "dev.compute", Target: "none", SideEffectClass: "pure", Executor: "runtime", Metering: "free",
+			Timeout: 100 * time.Millisecond, Idempotent: true,
+		},
+		handle: multiply,
+	}
+}
+
+func digest(text string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(text)))
+}
+
+// Decode this one closed schema token by token. Struct unmarshalling would
+// accept case variants, duplicate keys, and null in place of an integer.
+func decodeFactors(raw string) (factors, bool) {
+	if len(raw) > maxArgumentBytes || !utf8.ValidString(raw) {
+		return factors{}, false
+	}
+	d := json.NewDecoder(strings.NewReader(raw))
+	d.UseNumber()
+	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
+		return factors{}, false
+	}
+	var args factors
+	var a, b bool
+	for d.More() {
+		key, err := d.Token()
+		if err != nil {
+			return factors{}, false
+		}
+		token, err := d.Token()
+		number, ok := token.(json.Number)
+		if err != nil || !ok {
+			return factors{}, false
+		}
+		value, err := strconv.ParseInt(string(number), 10, 64)
+		if err != nil || value < -maxFactor || value > maxFactor {
+			return factors{}, false
+		}
+		switch {
+		case key == "a" && !a:
+			args.A, a = value, true
+		case key == "b" && !b:
+			args.B, b = value, true
+		default:
+			return factors{}, false
+		}
+	}
+	if tok, err := d.Token(); err != nil || tok != json.Delim('}') || !a || !b {
+		return factors{}, false
+	}
+	_, err := d.Token()
+	return args, err == io.EOF
+}
+
+func (a *AgentState) executeTool(parent context.Context, run, request string, pinned ToolSpec, call ToolCall) ToolOutcome {
+	tool := a.tool
+	if tool.handle == nil || call.Name != tool.spec.Name || pinned != tool.spec ||
+		run == "" || request == "" || call.ID == "" || a.sessionID == "" {
+		return ToolOutcome{Status: "Denied", Code: "tool_not_permitted"}
+	}
+	ctx, cancel := context.WithTimeout(parent, pinned.Timeout)
+	defer cancel()
+	args, ok := decodeFactors(call.Arguments)
+	if !ok {
+		return ToolOutcome{Status: "KnownFailure", Code: "invalid_arguments"}
+	}
+	canonical, _ := json.Marshal(args)
+	permit := toolPermit{
+		ToolCallContext: ToolCallContext{SessionID: a.sessionID, RunID: run, RequestID: request, CallID: call.ID, Version: pinned.Version, ArgsDigest: digest(string(canonical))},
+		spec:            pinned, args: args,
+	}
+	if ctx.Err() != nil {
+		return stopped(ctx)
+	}
+	result := tool.handle(ctx, permit)
+	if result.Status == "Completed" && (!result.Executed || result.Data == nil || result.Code != "" ||
+		result.Data.Product < -maxProduct || result.Data.Product > maxProduct) {
+		return ToolOutcome{Status: "KnownFailure", Code: "invalid_result", Executed: result.Executed}
+	}
+	return result
+}
+
+func stopped(ctx context.Context) ToolOutcome {
+	code := "canceled"
+	if ctx.Err() == context.DeadlineExceeded {
+		code = "tool_timeout"
+	}
+	return ToolOutcome{Status: "KnownFailure", Code: code}
+}
+
+func multiply(ctx context.Context, p toolPermit) ToolOutcome {
+	if ctx.Err() != nil {
+		return stopped(ctx)
+	}
+	return ToolOutcome{Status: "Completed", Data: &product{Product: p.args.A * p.args.B}, Executed: true}
+}

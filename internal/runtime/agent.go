@@ -43,13 +43,15 @@ type Entry struct {
 
 // AgentState has one owner, the session's synchronous RunAgent caller.
 type AgentState struct {
-	model    ModelInterface
-	history  []Entry
-	inputSeq int
+	model     ModelInterface
+	sessionID string
+	tool      registeredTool
+	history   []Entry
+	inputSeq  int
 }
 
 func NewAgent(model ModelInterface) *AgentState {
-	return &AgentState{model: model}
+	return &AgentState{model: model, sessionID: newID(), tool: registerMultiply()}
 }
 
 func (a *AgentState) History() []Entry {

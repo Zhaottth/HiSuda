@@ -45,15 +45,18 @@ func (e *ModelError) Error() string { return e.Code }
 type Usage struct {
 	State         string
 	Input, Output int
+	CachedInput   int // subset of Input, meaningful only when CacheKnown
+	CacheKnown    bool
 }
 
 type ModelReply struct {
 	RequestID, ProviderRequestID, CompletionID, Model string
 	Text, FinishReason                                string
+	Call                                              ToolCall
 	Usage                                             Usage
 }
 
-// ModelRequest is a single-use developer permit. No public audience or tools.
+// ModelRequest is a single-use developer permit with no public audience.
 type ModelRequest struct {
 	spec    ModelSpec
 	claimed *atomic.Bool
@@ -65,15 +68,17 @@ type ModelSpec struct {
 	SourceSnapshotRef, RequestSourceManifestRef                     string
 	AudienceScopeRef, ReleaseManifestRef                            string
 	Messages                                                        []Message
-	ToolSpecs                                                       []string
+	ToolSpecs                                                       []ToolSpec
 	OutputLimit                                                     int
 	Deadline                                                        time.Time
 	OutputMode, ResponseSchema                                      string
 }
 
 type Message struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string   `json:"role"`
+	Content    string   `json:"content"`
+	Call       ToolCall `json:"call,omitzero"`
+	ToolCallID string   `json:"tool_call_id,omitempty"`
 }
 
 // ReadDevConfig accepts only the fixed local profile and an environment reference.
