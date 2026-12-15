@@ -370,3 +370,20 @@ bash tests/pg.sh go test -v -race -count=1 -run '^TestT0704$' ./...
 **外发与限制**　5 次真实模型请求，无自动重试。3 次确认 286 入、56 出，估算合计 0.004528 美元。另 2 次中止的用量、费用和上游终态未知，不能据此断言实际总额。未查询账单。实调分卡在对应开发版本执行，后续修复只重跑本地回归。未测产品 DM、公开重放、真实子代理或 Box，未开启生产、用户预算和身份通路。原生乘法以本机结果单列。仅使用隔离合成数据，未部署、推送或创建 CI。
 
 **回退与下一批**　停止领取和外发，保存原操作证据。按 git log 所列 T07.04 到 T07.01 逆序逐项 git revert，以对应配置重建空测试库，禁止回改 SQL 或让旧程序写入新库。已发生的外部调用不可撤销。下一批 V2-06 按 T08.01（T05.03）→ T08.02（T08.01、T07.02）→ T08.04（T08.01、T07.01）→ T08.05（T08.04、T07.04、T07.03）推进。
+
+## V2-06 产品入口、预算与身份
+
+基线 codex/v2-05 的 6b48f46，另开 codex/v2-06。唯一未跟踪目录 hisuda_v2 保留在本机。源稿 SHA-256 与 AGENTS.md 一致。Go 1.27.5，go.sum SHA-256 为 97a48d3248397765c70c6650855df6c204aea1c8cc35cec4df0a9163ce3304a0。沿用 V2-04 离线和 PG 环境，2026-12-15 23:01 +08:00 核查回环 8000 与 57362 空闲。只在新建隔离库工作。实调仅授权本批合成输入最多三次，每次上限 512 输出 token。模型 openai-astra-chat-low-v1，禁止隐式重试。停在 T08.05，T08.03 留 V2-15。每项只提交通过的改动和本报告。
+
+### T08.01 开发入口
+
+T05.03 真实证据及并发补验见 V2-03。冻结 cmd/hisuda/main.go、internal/server/{api,wire}.go、internal/runtime/protocol.go、tests/live/t08_01_test.go、README.md。先测 TLS、版本、鉴权、幂等、满载控制、断流及重启，再单独启用真实流与取消。无数据库，不开放客户推理。
+
+**结果 pass**。23:01–23:07 +08:00。hisuda serve --config PATH 使用 T01.01 仅模型配置，另传 HISUDA_TLS_CERT、HISUDA_TLS_KEY 路径及独立随机 32 字节的十六进制 HISUDA_DEV_TOKEN。只监听 https://localhost:8000 的 IPv4 回环。受信终端携带 Bearer，GET /health 取得 epoch，写操作用 application/json 和 Idempotency-Key 为 epoch 点号加唯一后缀。POST /dev/invoke 带 version=1 和 text，返回 NDJSON。POST /dev/control 带 version=1、action=cancel 和 target 为原键。调用两槽，普通请求八槽，控制不等普通槽。终态同键只读摘要，进程最多保存 1024 个调用，重启拒绝旧键，未承诺持久受理。Ctrl+C 关闭。无客户接口、迁移或工具权限。
+
+WSL go test -race -count=1 -run 'TestT0801|TestDeveloperCapacity|TestFollowUpContracts' ./...、go vet ./...、Windows 普通入口退出 0。增加普通请求压满后单跑 TestDeveloperCapacity -race 退出 0。受控慢传输加实际 HTTPS、RunAgent 验证控制、断流与去重。WSL 仅子进程启用 HISUDA_LIVE=T08.01 和受限密钥，go test -v -count=1 -run '^TestT0801$' ./... 首次失败，23f51d6347d1a760247d7ee60dc480e7 约 8.24 秒无供应商回执，计入未知。无凭据探测直连建连超时，经已有 HTTPS_PROXY TLS 成功。用户批准总上限改为四次。仅测试子进程补传该代理，重新启动新隔离实例，未重放原键。命令退出 0，进程 76099 强制结束后 76107 只接受新 epoch。实测 gpt-6.3-astra。
+
+- 1dbccf9fb68ac3ddee68e825bd92169e / req_f0793f66244e443aa51547b93992dc31，首片 2.460 秒，3.702 秒，119 片，98 入 122 出，按 V2-05 开发单价估算 0.005664 美元。
+- 75fdc69cfc5c2ae46a8c59ba7c05f0fd / req_78b1d763a34b4e75ae134882311eeeab，首片 4.564 秒，4 片，控制约 1.59 ms，本地停止，上游费用与终态未知。同键重读无新增调用。至此用三次。未查账单。
+
+回退先停止服务再 revert 本卡。下一项 T08.02 还需 T07.02。

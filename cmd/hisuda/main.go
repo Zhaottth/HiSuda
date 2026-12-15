@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/Zhaottth/HiSuda/internal/server"
 	"io"
 	"os"
+	"os/signal"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Zhaottth/HiSuda/internal/runtime"
@@ -14,13 +17,27 @@ import (
 	"github.com/Zhaottth/HiSuda/migrations"
 )
 
-const usage = "Usage: hisuda --help | --version | cancel --config PATH (--root ID | --run ID) | migrate --config PATH | chat --config PATH [--stream] [--session | --input-id=ID | --resume]"
+const usage = "Usage: hisuda --help | --version | serve --config PATH | cancel --config PATH (--root ID | --run ID) | migrate --config PATH | chat --config PATH [--stream] [--session | --input-id=ID | --resume]"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
 func run(args []string, out, errOut io.Writer) int {
+	if len(args) == 3 && args[0] == "serve" && args[1] == "--config" {
+		cfg, err := runtime.ReadDevConfig(args[2])
+		if err != nil {
+			fmt.Fprintln(errOut, err)
+			return 2
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err = server.Serve(ctx, cfg, providers.OpenAI{}, out); err != nil {
+			fmt.Fprintln(errOut, err)
+			return 1
+		}
+		return 0
+	}
 	if len(args) == 5 && args[0] == "cancel" && args[1] == "--config" && (args[3] == "--root" || args[3] == "--run") && regexp.MustCompile("^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$").MatchString(args[4]) {
 		cfg, err := runtime.ReadDevConfig(args[2])
 		if err != nil || cfg.Database == nil {
