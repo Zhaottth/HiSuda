@@ -1,0 +1,104 @@
+package runtime
+
+import (
+	"context"
+	"crypto/rand"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	DevModel      = "gpt-6.3-astra"
+	DevVersion    = "openai-astra-chat-low-v1"
+	DevKey        = "HISUDA_OPENAI_TEST_KEY"
+	MaxInputBytes = 1024
+)
+
+type ModelInterface interface {
+	Complete(context.Context, *ModelRequest) (ModelReply, error)
+}
+
+type ModelError struct{ Code string }
+
+func (e *ModelError) Error() string { return e.Code }
+
+type Usage struct {
+	State         string
+	Input, Output int
+}
+
+type ModelReply struct {
+	RequestID, ProviderRequestID, CompletionID, Model string
+	Text, FinishReason                                string
+	Usage                                             Usage
+}
+
+// ModelRequest is a single-use developer permit. No public audience or tools.
+type ModelRequest struct {
+	spec    ModelSpec
+	claimed *atomic.Bool
+}
+
+type ModelSpec struct {
+	RequestID, RootID, RunID, Purpose, ModelRef, ModelConfigVersion string
+	InputIDs                                                        []string
+	SourceSnapshotRef, RequestSourceManifestRef                     string
+	AudienceScopeRef, ReleaseManifestRef                            string
+	Messages                                                        []Message
+	ToolSpecs                                                       []string
+	OutputLimit                                                     int
+	Deadline                                                        time.Time
+	OutputMode, ResponseSchema                                      string
+}
+
+type Message struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+// ReadDevConfig accepts only the fixed local profile and an environment reference.
+// A configuration file cannot select a network destination or a different secret.
+func ReadDevConfig(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return &ModelError{"missing_config"}
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, 1025))
+	if err != nil || len(b) > 1024 {
+		return &ModelError{"invalid_config"}
+	}
+	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(string(b), "\r\n", "\n")), "\n")
+	if len(lines) != 3 || lines[0] != "[models]" ||
+		lines[1] != `config_version = "`+DevVersion+`"` ||
+		lines[2] != `key_ref = "env:`+DevKey+`"` {
+		return &ModelError{"invalid_config"}
+	}
+	return nil
+}
+
+func NewDevRequest(text string) (*ModelRequest, error) {
+	if strings.TrimSpace(text) == "" || len(text) > MaxInputBytes || !utf8.ValidString(text) {
+		return nil, &ModelError{"invalid_input"}
+	}
+	var nonce [16]byte
+	rand.Read(nonce[:])
+	id := fmt.Sprintf("%x", nonce)
+	return &ModelRequest{claimed: new(atomic.Bool), spec: ModelSpec{
+		RequestID: id, RootID: id, RunID: id, Purpose: "dev_chat", ModelRef: DevModel, ModelConfigVersion: DevVersion,
+		InputIDs: []string{id + "/input"}, SourceSnapshotRef: id + "/source", RequestSourceManifestRef: id + "/manifest",
+		Messages: []Message{{Role: "user", Content: text}}, OutputLimit: 512, Deadline: time.Now().Add(45 * time.Second), OutputMode: "text",
+	}}, nil
+}
+
+func (r *ModelRequest) Claim() (ModelSpec, error) {
+	if r == nil || r.spec.RequestID == "" || !r.claimed.CompareAndSwap(false, true) {
+		return ModelSpec{}, &ModelError{"invalid_permit"}
+	}
+	return r.spec, nil
+}
