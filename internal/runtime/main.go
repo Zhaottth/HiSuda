@@ -19,10 +19,10 @@ func Chat(in io.Reader, out, errOut io.Writer, model ModelInterface, stream, ses
 // ChatWithContext drives the minimal CLI loop with an explicit cancellation
 // context. Cancellation terminates the loop without starting queued lines.
 func ChatWithContext(parent context.Context, in io.Reader, out, errOut io.Writer, model ModelInterface, stream, session bool) int {
-	return ChatSession(parent, in, out, errOut, model, stream, session, nil, "")
+	return ChatSession(parent, in, out, errOut, model, stream, session, nil, "", false)
 }
 
-func ChatSession(parent context.Context, in io.Reader, out, errOut io.Writer, model ModelInterface, stream, session bool, d *Database, key string) int {
+func ChatSession(parent context.Context, in io.Reader, out, errOut io.Writer, model ModelInterface, stream, session bool, d *Database, key string, resume bool) int {
 	if parent == nil {
 		parent = context.Background()
 	}
@@ -56,7 +56,7 @@ func ChatSession(parent context.Context, in io.Reader, out, errOut io.Writer, mo
 	scan := bufio.NewScanner(in)
 	scan.Buffer(make([]byte, MaxInputBytes+2), MaxInputBytes+2)
 	read := false
-	for scan.Scan() {
+	for resume || scan.Scan() {
 		// ScanLines can return a partial final token on a non-EOF read error.
 		if scan.Err() != nil {
 			break
@@ -68,7 +68,13 @@ func ChatSession(parent context.Context, in io.Reader, out, errOut io.Writer, mo
 		read = true
 		lastItem = ""
 		ctx, cancel := signal.NotifyContext(parent, os.Interrupt)
-		ends, err := agent.RunAgent(ctx, scan.Text(), TurnContext{}, emit)
+		var ends []ModelEnd
+		var err error
+		if resume {
+			ends, err = agent.resume(ctx, emit)
+		} else {
+			ends, err = agent.RunAgent(ctx, scan.Text(), TurnContext{}, emit)
+		}
 		cancel()
 		if err == errInputReplay {
 			fmt.Fprintln(errOut, errInputReplay, key)
@@ -115,7 +121,7 @@ func ChatSession(parent context.Context, in io.Reader, out, errOut io.Writer, mo
 				}
 			}
 		}
-		if !session {
+		if !session || resume {
 			return 0
 		}
 	}

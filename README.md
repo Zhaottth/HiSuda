@@ -1,11 +1,12 @@
 # hisuda
 
-> **当前交付进度**：`V2-01`（T00.01–T02.01）`pass` · `V2-02`（T03.01–T04.02）`pass` · `V2-03`（T05.01–T05.03）`pass` · **下一批次：`V2-04`**（`T06.01 → T06.02 → T06.03`）。请勿从零重做已通过批次，详见 [AGENTS.md](AGENTS.md) 与下方各批记录。
+> **当前交付进度**：`V2-01`（T00.01–T02.01）`pass` · `V2-02`（T03.01–T04.02）`pass` · `V2-03`（T05.01–T05.03）`pass` · [V2-04](#v2-04-数据库与持久历史)（T06.01–03）`pass` · **下一批次 V2-05**（T07.01 → T07.02 → T07.03 → T07.04）。请勿从零重做已通过批次，详见 [AGENTS.md](AGENTS.md) 与下方各批记录。
 
 仅供本地开发。唯一命令入口是 `cmd/hisuda`。在仓库根目录用 PowerShell 运行，锁定本机 Go 1.27.5，不隐式下载工具链。
 
 ```powershell
 $env:GOTOOLCHAIN = "local"
+$env:GOPROXY = "off"
 go version
 go env GOOS GOARCH GOMOD
 go mod verify
@@ -16,7 +17,7 @@ go test -v -count=1 ./...
 go vet ./...
 ```
 
-帮助和版本返回 0，不读配置、密钥，不联网。参数无效时向标准错误输出用法，返回 2。仅依赖标准库，无 go.sum。Windows 上运行 `go test -race -count=1 ./...` 另需启用 cgo 和兼容的 C 编译器。
+帮助和版本返回 0，不读配置、密钥，不联网。参数无效时向标准错误输出用法，返回 2。V2-04 起由 go.mod 与 go.sum 锁定依赖。Windows 上运行 `go test -race -count=1 ./...` 另需启用 cgo 和兼容的 C 编译器。
 
 ## V2-01 本地交付
 
@@ -269,7 +270,7 @@ Windows 与 Ubuntu 24.04 WSL，Go 1.27.5，PG 18.7。go.sum SHA-256 97a48d324839
 
 两端 go mod verify、go build -mod=readonly -o 临时文件 ./cmd/hisuda、go vet ./...、go test -count=1 ./...、go test -race -count=1 ./... 退出 0，离线不计模型和库验收。WSL bash tests/pg.sh 与 bash tests/pg.sh rollback 退出 0。实际 go run ./cmd/hisuda migrate --config deploy/dev.toml 重跑 0 变化，争锁 1/0，错误目标、未知非空库、漂移和版本 999 拒绝。缺 CREATE 返回 42501 且无 app 或正版本。两低权登录各执行 psql -X -v ON_ERROR_STOP=1 -f tests/sql/t06_01.sql，TestT0601 真连接验证作用域清理，跨租户写被 FK 拒绝。增量争锁随下一张真实迁移验证。回退限逆序 revert 代码及重建空测试库，不回改制品。T05.03 历史实证及离线复验满足 T06.02 前置。
 
-T06.02 白名单补充 internal/runtime/providers/{openai,openai_test}.go，仅验证和修复终态解码后的撤权覆盖问题。T06.03 补 cmd/hisuda/main.go 和 internal/runtime/main.go，用于显式恢复入口，禁止把空文本当作新输入。两卡允许 tests/pg.sh 补隔离回归。依据为 `6.3、`6.6 的结果配对和受理后恢复。
+T06.02 白名单补充 internal/runtime/providers/{openai,openai_test}.go，仅验证和修复终态解码后的撤权覆盖问题。T06.03 补 cmd/hisuda/main.go 和 internal/runtime/main.go，用于显式恢复入口，禁止把空文本当作新输入。两卡允许 tests/pg.sh 补隔离回归。依据为 §6.3、§6.6 的结果配对和受理后恢复。
 
 ### T06.02 Session 与历史 · pass
 
@@ -278,3 +279,30 @@ T06.02 白名单补充 internal/runtime/providers/{openai,openai_test}.go，仅�
 - WSL `bash tests/pg.sh go test -v -count=1 -run '^TestT0602$' ./...` 和同入口 -race 退出 0。验证 Main、房间并发唯一、不同房间、空房间与错租户拒绝、重复写者、同键重放与冲突、清空内存重读和真实 7×6 工具。模型协议为受控样本。另用 18be170 构建的 migrate 建 v1，再同时启动两个当前 migrate，退出 0，应用 1 与 0。无需旧工程 SQL。跨账户成员及产品入口留 T12.04 等原任务。
 - 22:07:20–25，隔离库、HISUDA_LIVE=T06.02，关闭工具，两次独立 CLI 各读一行合成输入。第一次 ACK 后退出，第二次问题未带随机标签，准确返回原标签。脚本退出 0。gpt-6.3-astra，stop，confirmed。01fac8d1375ca772ac70ea23677bded4 / req_a53cab861f9147d182dd614cc882ed2b 107 入 4 出，约 3 秒。931e384120423ab30c230dabf3da41b3 / req_c40817dfab3d405f92e91bd2934b2ada 131 入 11 出，约 2 秒。沿用前批估算价共 0.002504 美元，实扣未知。无重试，无剩余实调授权。另一次缺密钥负测按预期退出 1，无外发。
 - 审查中 TestRevokeAfterDecode 首次退出 1，终态后撤权把 completed 改成 canceled。调整收尾后保留已解码证据，RunAgent 派发和交付仍核撤权。该反例和 TestResponsesToolStream 退出 0。合并工具结果落库路径后双平台构建、vet、普通与竞态回归通过。后续修复未重跑付费实调。仅验证开发域，外部副作用恢复未验。按逆序 revert 和新建隔离测试库回退，模型费用不可撤回。下一项 T06.03。
+
+### T06.03 恢复输入与工具因果 · pass
+
+2026-12-15 22:09–22:15 +08:00（WSL 时钟），基线 7b650a1。Go 1.27.5，依赖同 T06.01，schema 2，00002 SHA-256 为 9524228c4ddc6739e22d25bf52a283feaffeb018fc4b66eccfe1c8f3ecd8a178。修改 cmd/hisuda/main.go、internal/runtime/{agent,main,store}.go、tests/pg.sh、README.md、AGENTS.md，新增 internal/runtime/{context,t06_03_test}.go。T06.02 已通过。未改变已应用迁移。
+
+- 依历史序号读取完整授权事实，检查摘要、父链、请求、结果及水位。按实际采用顺序重建上下文，受理序号单独保留。没有当前权限、恢复来源不全或工具权限不足时停止。新一轮插话和追加不继承旧动态尾块。
+- `hisuda chat --config deploy/dev.toml --resume` 显式继续安全的未完输入，不读新的一行，不补造历史。无待处理输入返回 nothing_pending。已记录请求开始而结果不明时返回 request_outcome_unknown，缺工具结果返回 tool_result_missing，均不自动重发。开发域仍执行 8 条输入、16 KiB 上下文等原有边界。未支持长期压缩、外部操作对账或生产切换。
+- 真进程在提交确认信号后被父进程强制结束。受理后可继续，采用 1、3 后连续处理水位仍为 1，追加 2 只处理一次。已配对的原生乘法结果重启后可续答，缺结果则阻止执行。篡改水位、摘要和父链、撤权、旧写者及断库均拒绝。测试在一次性库内注入受控故障，使用真实 PG 和原生工具，模型采用本地协议样本。首轮定向退出 0，增加断连及孤立结果反例后再验退出 0。本卡无模型调用与费用。
+
+### V2-04 最终回归与交接
+
+在 WSL Ubuntu 24.04 非 root 项目根目录复现。PG 18.7 二进制 SHA-256 为 df805747fc4c776f9d0161a331fb1d8cd9f1349bed0b0cf5c4c924e20a1fbd2c。默认系统 psql 是 16，直接使用 18 客户端搭配系统 libpq 曾报 PQsendPipelineSync 未定义，以下路径配套后版本与执行均已核实。这里只复用机器上的 PostgreSQL 工具，不加载旧服务或 SQL。
+
+```bash
+export PATH="$HOME/.local/share/hisuda/v2-01/go/bin:$HOME/b16/pg/usr/lib/postgresql/18/bin:$PATH"
+export LD_LIBRARY_PATH="$HOME/b16/pg/usr/lib/x86_64-linux-gnu"
+export GOTOOLCHAIN=local GOPROXY=off
+bash tests/pg.sh rollback
+bash tests/pg.sh go test -v -count=1 -run '^TestT0603$' ./...
+bash tests/pg.sh upgrade go test -race -count=1 -v -run '^TestT060[23]$' ./internal/runtime
+```
+
+以上均退出 0。测试脚本自建回环 SCRAM 集群，默认执行 T06.01，两端真实低权登录，结束后停止清理。upgrade 模式用 git archive 18be170 构建 v1 基准，v1 → v2 两个进程竞争得到 0/1，空库竞争得到 0/2。最终检查确认无待处理输入不会启动推理。回滚测试拒绝无权限 DDL。数据库测试只限由脚本建立的隔离实例。
+
+Windows amd64 与 WSL linux/amd64 最终均执行 `go mod verify`、`go build -mod=readonly -o <临时文件> ./cmd/hisuda`、`go run ./cmd/hisuda --help`、`go vet ./...`、`go test -json -count=1 ./...`、`go test -race -count=3 -shuffle=on ./...`，退出 0。两端各 148 个测试及子测试通过，10 个跳过，0 个失败。三张 PG 卡已在隔离库另验，7 个原模型入口未启用。T06.02 两次真实外发证据独立列于上文。Windows 本机 PG 未验。无用户界面改动。
+
+以 `git log --oneline e989b61..HEAD` 定位三项本地提交。代码回退按 T06.03、T06.02、T06.01 逆序逐个 git revert 并重建隔离库，已发生外发和授权删除不可撤销。不推送、不部署、不建 CI。停在 V2-04。下一批 **V2-05**，T07.01 在核实 T06.03 后接入 RootScope、Event、Run 和租约，T07.02 与 T07.03 各依赖 T07.01，T07.04 依赖 T07.02。

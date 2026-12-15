@@ -2,13 +2,14 @@
 # Run a command against a fresh, disposable PG18 instance. No ambient credentials.
 set -euo pipefail
 umask 077
+unset HISUDA_LIVE HISUDA_OPENAI_TEST_KEY HISUDA_DEV_TOOLS HISUDA_MIGRATION_PASSWORD HISUDA_RUNTIME_PASSWORD HISUDA_API_PASSWORD
 unset PGPASSWORD PGSERVICE PGOPTIONS PGHOSTADDR PGPASSFILE PGSSLMODE
 export PGHOST=127.0.0.1 PGPORT=57362 PGDATABASE=postgres PGUSER=hisuda_admin
 [[ $(postgres --version) = *' 18.'* ]]
-dir=$(mktemp -d)
+dir=$(mktemp -d /tmp/hisuda-test.XXXXXXXXXX)
 cleanup() {
   if [[ -s $dir/data/postmaster.pid ]]; then pg_ctl -D "$dir/data" -m fast -w stop || return 1; fi
-  [[ $dir == /tmp/tmp.* && ! -L $dir ]] && rm -rf -- "$dir"
+  [[ $dir == /tmp/hisuda-test.* && ! -L $dir && $(realpath "$dir") == "$dir" ]] && rm -rf -- "$dir"
 }
 trap cleanup EXIT
 PGPASSWORD=$(openssl rand -hex 24)
@@ -38,6 +39,7 @@ grep -q database_identity_rejected "$dir/target"
 owner -c "comment on database hisuda_test is 'hisuda v2 isolated test'"
 owner -c 'create table public.unrecognized(id int)'
 if migrate "$dir/hisuda" 2>"$dir/rejected"; then exit 1; fi
+grep -q unknown_database "$dir/rejected"
 [[ $(owner -Atc "select to_regclass('public.goose_db_version') is null") == t ]]
 owner -c 'drop table public.unrecognized'
 if [[ ${1:-} == rollback ]]; then
@@ -47,6 +49,13 @@ if [[ ${1:-} == rollback ]]; then
   [[ $(owner -Atc "select to_regnamespace('app') is null and not exists(select from public.goose_db_version where version_id>0)") == t ]]
   echo "DDL rejected, no schema or applied version"
   exit 0
+fi
+if [[ ${1:-} == upgrade ]]; then
+  mkdir "$dir/v1"
+  git archive 18be170 | tar -C "$dir/v1" -xf -
+  (cd "$dir/v1" && go build -mod=readonly -o "$dir/baseline" ./cmd/hisuda)
+  [[ $(migrate "$dir/baseline") == 'hisuda_test applied=1' ]]
+  shift
 fi
 migrate "$dir/hisuda" >"$dir/first" &
 a=$!
@@ -81,9 +90,14 @@ export HISUDA_RUNTIME_PASSWORD HISUDA_API_PASSWORD
 HISUDA_RUNTIME_PASSWORD=$(cut -d: -f5 "$dir/runtime")
 HISUDA_API_PASSWORD=$(cut -d: -f5 "$dir/api")
 go test -v -count=1 -run '^TestT0601$' ./internal/runtime
+# No pending input must never trigger an empty model request.
+if "$dir/hisuda" chat --config deploy/dev.toml --resume </dev/null 2>"$dir/nothing"; then exit 1; fi
+grep -qx nothing_pending "$dir/nothing"
 if (($#)); then "$@"; fi
 owner -c 'alter table app.bots add column unexpected int'
 if migrate "$dir/hisuda" 2>"$dir/drift"; then exit 1; fi
+grep -q schema_drift "$dir/drift"
 owner -c 'alter table app.bots drop column unexpected; insert into public.goose_db_version(version_id,is_applied) values(999,true)'
 if migrate "$dir/hisuda" 2>"$dir/version"; then exit 1; fi
+grep -q unsupported_database_version "$dir/version"
 echo 'drift and unknown version rejected'

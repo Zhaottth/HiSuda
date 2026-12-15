@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -310,6 +311,8 @@ func (f *FollowUpQueue) requeueFront(item QueuedInput) {
 type AgentState struct {
 	store           *historyStore
 	inputKey        string
+	needsResume     bool
+	postTool        bool
 	model           ModelInterface
 	sessionID       string
 	tool            registeredTool
@@ -392,52 +395,14 @@ func (a *AgentState) drainSteering() int {
 	return added
 }
 
-// Build a fresh projection. Never edit the user's original message or put
-// the dynamic context in the system prompt, history, or a synthetic turn.
-func (a *AgentState) project(req *ModelRequest, data TurnContext) error {
-	if data.Now.IsZero() {
-		data.Now = time.Now()
-	}
-	if data.Zone == "" {
-		data.Zone = data.Now.Location().String()
-	}
-	tail, err := json.Marshal(data)
-	if err != nil {
-		return &ModelError{"invalid_context"}
-	}
-	messages := []Message{{Role: "system", Content: platformRules}, {Role: "system", Content: persona}}
-	var inputs []string
-	a.mu.Lock()
-	for _, entry := range a.history {
-		if entry.Interrupted {
-			continue
-		}
-		messages = append(messages, entry.Message)
-		if entry.InputID != "" {
-			inputs = append(inputs, entry.InputID)
-		}
-	}
-	a.mu.Unlock()
-	messages[len(messages)-1].Content += tailMarker + string(tail)
-	encoded, err := json.Marshal(messages)
-	size := len(encoded)
-	if a.toolsEnabled {
-		req.spec.ToolSpecs = []ToolSpec{a.tool.spec}
-		req.spec.ModelConfigVersion += "+responses-multiply-v1"
-		size += len(a.tool.spec.InputSchema) + len(a.tool.spec.Description) + len(a.tool.spec.Name)
-	}
-	if err != nil || size > maxContextBytes {
-		return &ModelError{"context_capacity_exceeded"}
-	}
-	req.spec.Messages, req.spec.InputIDs = messages, inputs
-	return nil
-}
-
 // RunAgent accepts one input. A nil sink selects the same loop without streaming.
 // Preserve accepted input even when the provider fails or the stream is partial.
 func (a *AgentState) RunAgent(ctx context.Context, text string, data TurnContext, emit func(ModelDelta) error) ([]ModelEnd, error) {
 	if reason := reasonFromContext(ctx); reason != TerminationNone {
 		return nil, terminationErr(reason, nil)
+	}
+	if a.needsResume {
+		return nil, errors.New("pending_input_requires_resume")
 	}
 	req, err := NewDevRequest(text)
 	if err != nil {
@@ -463,15 +428,22 @@ func (a *AgentState) RunAgent(ctx context.Context, text string, data TurnContext
 		return nil, err
 	}
 	a.drainSteering()
+	return a.run(ctx, req, data, emit, false)
+}
+
+func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContext, emit func(ModelDelta) error, answerOnly bool) ([]ModelEnd, error) {
 	scope := NewCancellationScope(ctx, req.spec.Deadline)
 	defer scope.Close()
 	deadline, _ := scope.Deadline()
 	runID := req.spec.RunID
 	var receipts []ModelEnd
 	var continuation string
-	answerOnly := false
+
 	toolsUsed := 0
 	toolBudget := 1
+	if answerOnly {
+		toolsUsed = 1
+	}
 	// Outer loop continues queued follow-up work only after the inner loop
 	// reaches a natural stopping point. Cancellation or error exits immediately
 	// without restarting the canceled request or dequeuing follow-ups.
@@ -484,6 +456,7 @@ func (a *AgentState) RunAgent(ctx context.Context, text string, data TurnContext
 				return receipts, &ModelError{"request_limit_exceeded"}
 			}
 			if a.drainSteering() > 0 {
+				data = TurnContext{}
 				// New steering input supersedes any pending post-tool continuation.
 				continuation = ""
 				answerOnly = false
@@ -660,6 +633,7 @@ func (a *AgentState) RunAgent(ctx context.Context, text string, data TurnContext
 			return receipts, &ModelError{"request_limit_exceeded"}
 		}
 		a.appendInput(next)
+		data = TurnContext{}
 		continuation = ""
 		answerOnly = false
 		if toolsUsed < maxTurnTools {

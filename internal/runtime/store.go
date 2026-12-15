@@ -6,14 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/pelletier/go-toml/v2"
 	"io"
 	"os"
 	"sync"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/pelletier/go-toml/v2"
 )
 
 type DevConfig struct {
@@ -52,10 +53,15 @@ func ReadDevConfig(path string) (DevConfig, error) {
 	}
 	return c, nil
 }
+
 func (d *Database) valid() bool {
-	return d.Environment == "development" && d.Port >= 1024 && d.Migration == "env:HISUDA_MIGRATION_PASSWORD" && d.App == "env:HISUDA_API_PASSWORD" && d.Run == "env:HISUDA_RUNTIME_PASSWORD" &&
-		d.Apps > 0 && d.Apps <= 32 && d.Runs > 0 && d.Runs <= 32 && d.Total >= d.Apps+d.Runs+1 && d.Total <= 64 && d.Connect >= 1 && d.Connect <= 10 && d.Lock >= 1 && d.Lock <= d.Statement && d.Statement <= d.Transaction && d.Transaction <= 30
+	return d.Environment == "development" && d.Port >= 1024 &&
+		d.Migration == "env:HISUDA_MIGRATION_PASSWORD" && d.App == "env:HISUDA_API_PASSWORD" && d.Run == "env:HISUDA_RUNTIME_PASSWORD" &&
+		d.Apps > 0 && d.Apps <= 32 && d.Runs > 0 && d.Runs <= 32 &&
+		d.Total >= d.Apps+d.Runs+1 && d.Total <= 64 &&
+		d.Connect >= 1 && d.Connect <= 10 && d.Lock >= 1 && d.Lock <= d.Statement && d.Statement <= d.Transaction && d.Transaction <= 30
 }
+
 func (d *Database) Connection(role string) (*pgxpool.Config, error) {
 	if d == nil || !d.valid() {
 		return nil, errors.New("database_config_required")
@@ -81,7 +87,13 @@ func (d *Database) Connection(role string) (*pgxpool.Config, error) {
 	c.MaxConns = limit
 	c.ConnConfig.Password = pass
 	c.ConnConfig.ConnectTimeout = time.Duration(d.Connect) * time.Second
-	c.ConnConfig.RuntimeParams = map[string]string{"statement_timeout": fmt.Sprint(d.Statement * 1000), "lock_timeout": fmt.Sprint(d.Lock * 1000), "transaction_timeout": fmt.Sprint(d.Transaction * 1000), "idle_in_transaction_session_timeout": fmt.Sprint(d.Statement * 1000), "search_path": "public", "timezone": "UTC"}
+	c.ConnConfig.RuntimeParams = map[string]string{
+		"statement_timeout":                   fmt.Sprint(d.Statement * 1000),
+		"lock_timeout":                        fmt.Sprint(d.Lock * 1000),
+		"transaction_timeout":                 fmt.Sprint(d.Transaction * 1000),
+		"idle_in_transaction_session_timeout": fmt.Sprint(d.Statement * 1000),
+		"search_path":                         "public", "timezone": "UTC",
+	}
 	c.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
 		var ok bool
 		err := conn.QueryRow(ctx, `select session_user=$1 and current_user=session_user and current_database()='hisuda_test'
@@ -130,12 +142,14 @@ func (f fact) key() string {
 	}
 	return f.Kind + "/" + f.Request + "/" + f.Call
 }
+
 func (s *historyStore) close() {
 	if s.conn != nil {
 		s.conn.Release()
 	}
 	s.pool.Close()
 }
+
 func openAgent(ctx context.Context, d *Database, model ModelInterface) (*AgentState, error) {
 	c, e := d.Connection("hisuda_runtime")
 	if e != nil {
@@ -163,6 +177,7 @@ func openAgent(ctx context.Context, d *Database, model ModelInterface) (*AgentSt
 	a.steering.store = s
 	return a, nil
 }
+
 func dbFailure(op string, e error) error {
 	var pg *pgconn.PgError
 	if errors.As(e, &pg) {
@@ -170,6 +185,7 @@ func dbFailure(op string, e error) error {
 	}
 	return fmt.Errorf("%s: connection_or_commit_unknown", op)
 }
+
 func (s *historyStore) append(ctx context.Context, f fact) (bool, error) {
 	if s == nil {
 		return false, nil
@@ -196,6 +212,7 @@ func (s *historyStore) append(ctx context.Context, f fact) (bool, error) {
 	}
 	return replay, nil
 }
+
 func (s *historyStore) record(f fact) error {
 	if s == nil {
 		return nil
@@ -211,6 +228,7 @@ func (s *historyStore) record(f fact) error {
 	}
 	return nil
 }
+
 func (s *historyStore) load(ctx context.Context, a *AgentState) error {
 	rows, e := s.conn.Query(ctx, "select * from run.read_main()")
 	if e != nil {
@@ -218,6 +236,7 @@ func (s *historyStore) load(ctx context.Context, a *AgentState) error {
 	}
 	defer rows.Close()
 	var seq, head int64
+	r := recovery{modes: make(map[string]string), requests: make(map[string]bool)}
 	var watermarks []byte
 	for rows.Next() {
 		var n, parent int64
@@ -232,21 +251,8 @@ func (s *historyStore) load(ctx context.Context, a *AgentState) error {
 		if !valid || seq != n || parent >= n || json.Unmarshal(data, &f) != nil || f.key() != key {
 			return errors.New("history_corrupt")
 		}
-		if f.Kind == "control" {
-			continue
-		}
-		if f.Message == nil {
-			return errors.New("history_message_missing")
-		}
-		if f.Kind == "user_input" {
-			item, _, err := a.steering.Enqueue(f.Input, f.Message.Content)
-			if err != nil {
-				return err
-			}
-			a.steering.drain()
-			a.appendInput(item)
-		} else {
-			a.appendEntry(Entry{RequestID: f.Request, Message: *f.Message, Interrupted: f.State == "interrupted"})
+		if err := r.consume(a, f, n, parent); err != nil {
+			return fmt.Errorf("history seq %d: %w", n, err)
 		}
 	}
 	if rows.Err() != nil {
@@ -255,19 +261,11 @@ func (s *historyStore) load(ctx context.Context, a *AgentState) error {
 	if seq+1 != s.revision {
 		return errors.New("history_head_mismatch")
 	}
-	if seq > 0 {
-		var w struct {
-			Received             int
-			Projected, Processed []string
-		}
-		if head != seq+1 || json.Unmarshal(watermarks, &w) != nil || w.Received != len(a.steering.seen) {
-			return errors.New("history_watermark_invalid")
-		}
-		a.steering.markProjected(w.Projected)
-		a.steering.markProcessed(w.Processed)
-		if len(a.Watermarks().PendingIDs) > 0 {
-			return errors.New("pending_input_requires_recovery")
-		}
+	if seq == 0 {
+		return nil
 	}
-	return nil
+	if head != seq+1 {
+		return errors.New("history_head_invalid")
+	}
+	return r.finish(a, watermarks)
 }
