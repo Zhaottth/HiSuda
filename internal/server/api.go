@@ -193,7 +193,7 @@ func (d *developer) invoke(w http.ResponseWriter, r *http.Request) {
 func Serve(ctx context.Context, cfg runtime.DevConfig, model runtime.ModelInterface, log io.Writer) error {
 	var handler http.Handler
 	if cfg.Database != nil {
-		c, err := openCustomers(ctx, cfg.Database, cfg.Dispatch)
+		c, err := openCustomers(ctx, cfg.Database, cfg.Dispatch, model)
 		if err != nil {
 			return err
 		}

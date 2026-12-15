@@ -12,6 +12,9 @@ import (
 // Build a fresh projection. Never edit the user's original message or put
 // the dynamic context in the system prompt, history, or a synthetic turn.
 func (a *AgentState) project(req *ModelRequest, data TurnContext) error {
+	if a.dm != nil {
+		return a.dm.project(&req.spec, a.History(), a.tool.spec)
+	}
 	if data.Now.IsZero() {
 		data.Now = time.Now()
 	}

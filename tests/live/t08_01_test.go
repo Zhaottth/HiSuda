@@ -85,25 +85,9 @@ func (c client) epoch(t *testing.T) string {
 
 func launch(t *testing.T, dir, token string, extra ...string) (client, func()) {
 	t.Helper()
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	check(t, err)
-	crt := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{"localhost"}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour)}
-	der, err := x509.CreateCertificate(rand.Reader, crt, crt, pub, priv)
-	check(t, err)
-	ca := x509.NewCertPool()
-	cert, err := x509.ParseCertificate(der)
-	check(t, err)
-	ca.AddCert(cert)
-	pk, err := x509.MarshalPKCS8PrivateKey(priv)
-	check(t, err)
-	write := func(name string, data []byte) string {
-		p := filepath.Join(dir, name)
-		check(t, os.WriteFile(p, data, 0600))
-		return p
-	}
-	pemFile := write("cert", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
-	keyFile := write("key", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pk}))
-	cfg := write("dev.toml", []byte("[models]\nconfig_version = \""+runtime.DevVersion+"\"\nkey_ref = \"env:"+runtime.DevKey+"\"\n"))
+	ca, pemFile, keyFile := testTLS(t, dir)
+	cfg := filepath.Join(dir, "dev.toml")
+	check(t, os.WriteFile(cfg, []byte("[models]\nconfig_version = \""+runtime.DevVersion+"\"\nkey_ref = \"env:"+runtime.DevKey+"\"\n"), 0600))
 	bin := filepath.Join(dir, "hisuda.exe")
 	if len(extra) > 0 {
 		cfg = "../../deploy/dev.toml"
@@ -337,4 +321,27 @@ func TestDeveloperCapacity(t *testing.T) {
 	if m.calls.Load() != 2 {
 		t.Fatal("duplicate")
 	}
+}
+
+func testTLS(t *testing.T, dir string) (*x509.CertPool, string, string) {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	check(t, err)
+	crt := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{"localhost"}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, crt, crt, pub, priv)
+	check(t, err)
+	ca := x509.NewCertPool()
+	cert, err := x509.ParseCertificate(der)
+	check(t, err)
+	ca.AddCert(cert)
+	pk, err := x509.MarshalPKCS8PrivateKey(priv)
+	check(t, err)
+	write := func(name string, data []byte) string {
+		p := filepath.Join(dir, name)
+		check(t, os.WriteFile(p, data, 0600))
+		return p
+	}
+	pemFile := write("cert", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	keyFile := write("key", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pk}))
+	return ca, pemFile, keyFile
 }

@@ -27,3 +27,7 @@ V2-05 终点为 schema 8。全套脚本依次在独立回环库验证空库、up
 00011 复用 run.pick，数据库登录身份锁定 consumer。全局名额由两类有效领取、活跃 Run 与占槽 product 派发组成，各租户按分区重建占用。直接产品动作无 domain Run。仅启用受控文件探测时使用 HISUDA_PROBE_DIR，升级与重启须保留同一私有目录。未确认的写入只查原证据，禁止换目录作为重做依据。
 
 V2-06 最终 schema 11。previous、billing、identity 三种模式分别从 6b48f46、cafc343、5b3c050 取 v8、v9、v10 的程序与配置。旧请求若缺新密封账户或价卡证明，停止并单独核实，禁止猜测原账户或免费补发。
+
+### 12 · T09.01
+
+沿用既有 messages、visible_streams、visible_events、publications 和执行及账务表，补发布复合外键和短期测试客户核权。空库与 product 模式从 5d4c660 升级，重跑零应用。结构摘要见 migrate.go。

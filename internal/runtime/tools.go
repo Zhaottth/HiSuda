@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -233,4 +234,50 @@ func multiply(ctx context.Context, p toolPermit) ToolOutcome {
 		return stoppedTool(reason)
 	}
 	return ToolOutcome{Status: "Completed", Data: &product{Product: p.args.A * p.args.B}, Executed: true}
+}
+
+func registerSendMessage(audience string) registeredTool {
+	const schema = `{"type":"object","properties":{"body":{"type":"string"}},"required":["body"],"additionalProperties":false}`
+	return registeredTool{spec: ToolSpec{Name: "SendMessage", Version: "1", Executor: "product",
+		Description: "Send your complete reply to the user in this private chat. Only this tool is visible. Put the answer in body. Never include internal details.",
+		Scope:       "dm.reply", Target: audience, SideEffectClass: "publish", InputSchema: schema, SchemaDigest: digest(schema), Idempotent: true}}
+}
+
+func (a *AgentState) sendMessage(ctx context.Context, end ModelEnd) error {
+	call := end.Call
+	if call.Name != "SendMessage" || a.tool.spec.Target != a.dm.Audience {
+		return &ModelError{"invalid_send_target"}
+	}
+	d := json.NewDecoder(strings.NewReader(call.Arguments))
+	open, err := d.Token()
+	if err != nil || open != json.Delim('{') {
+		return a.finishSend(ctx, end, nil)
+	}
+	key, err := d.Token()
+	var body string
+	if err != nil || key != "body" || d.Decode(&body) != nil || d.More() || strings.TrimSpace(body) == "" || strings.ContainsRune(body, 0) {
+		return a.finishSend(ctx, end, nil)
+	}
+	// validCall already checked the complete document and byte limit.
+	return a.finishSend(ctx, end, &body)
+}
+
+func (a *AgentState) finishSend(ctx context.Context, end ModelEnd, body *string) error {
+	call := end.Call
+	s := a.store
+	var receipt struct {
+		ID string `json:"message_id"`
+	}
+	if err := s.pool.QueryRow(ctx, "select run.send_message($1,$2,$3,$4,$5,$6,$7)", s.run, s.worker, s.generation, end.RequestID, call.ID, body, s.revision).Scan(&receipt); err != nil {
+		check, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if e := s.pool.QueryRow(check, "select run.send_receipt($1,$2,$3,$4,$5)", s.run, s.worker, s.generation, end.RequestID, call.ID).Scan(&receipt); e != nil {
+			return errors.Join(dbFailure("send_message", err), dbFailure("send_receipt", e))
+		}
+	}
+	if receipt.ID == "" {
+		return &ModelError{"send_denied"}
+	}
+	a.steering.markProcessed([]string{a.dm.Source.ID})
+	return nil
 }

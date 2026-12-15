@@ -456,3 +456,9 @@ bash tests/pg.sh identity go test -race -count=1 -v -run '^TestT0805$' ./...
 **费用与边界**。OpenAI 共四次尝试，两次 confirmed 合计 194 入、126 出，按前批价格估算 0.006592 美元。直连超时和流中取消两次未知。四个额外接口各一次，三次正确、Qwen 无响应，分项见上。全部测试授权已用完，无自动重试。未核供应商账单，不推算实际总额。没有启用 SDK、客户推理、公开消息、正式权益、支付、Host、生产或 UI，独立接口探测不替代后续集成。
 
 **回退**。先停止 serve 与领取，保存账务、原回执、未知操作及受控目录。按 T08.05、04、02、01 逆序逐项 git revert，重建相应版本隔离库。不得回改已应用迁移或让旧程序写新库。已发生外发不可撤销。本地提交后停在 V2-06。下一批 **V2-07**，T09.01 需核 T08.05 和 T08.02，随后按 T09.02 → T09.03 → T09.04 推进。真实推理须另获授权。未推送、部署或创建 CI。
+
+## V2-07 · 公开聊天
+
+见 [分卡工程报告](docs/reports/V2-07.md)。T09.01 从 Goose 12 起在独占 hisuda_test 启用。默认关闭。沿用 T08.04 客户 TLS 服务，明确设置 HISUDA_DM_MODE=publish_complete 和原 API、Runtime 两种低权密码、受限模型引用。不能同时装配开发令牌或迁移口令。仅对已有明确额度的合成测试账号按 tests/live/t09_01_test.go 的 grantDM 在隔离库限时授权。普通注册不具备推理权。
+
+已登录后 POST /api/rooms/{default_dm_id}/messages，带同源 Origin、Idempotency-Key 及 JSON 的 version=1、body，当前开发合同最多 1024 UTF-8 字节。202 后可 GET 回执的 status_url。重发前核实原键，不以新键重试未知。WSL 按 V2-04 环境执行 bash tests/pg.sh product go test -race -v -count=1 -run '^TestDM$' ./tests/live。真实外发必须另行限次授权。

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -325,4 +326,67 @@ func (s *historyStore) load(ctx context.Context, a *AgentState) error {
 		}
 	}
 	return r.finish(a, watermarks)
+}
+
+// DMs owns the bounded runtime pool in the customer process. Picking and
+// admission are distinct transactions. No HTTP caller selects an event.
+type DMs struct {
+	pool    *pgxpool.Pool
+	model   ModelInterface
+	policy  Dispatch
+	account string
+}
+
+func OpenDMs(ctx context.Context, d *Database, model ModelInterface) (*DMs, error) {
+	c, err := d.Connection("hisuda_runtime")
+	if err != nil {
+		return nil, err
+	}
+	key := strings.TrimSpace(os.Getenv(DevKey))
+	if key == "" || c.MaxConns < 2 || model == nil || os.Getenv("HISUDA_DEV_TOOLS") != "" {
+		return nil, errors.New("invalid_dm_configuration")
+	}
+	p, err := pgxpool.NewWithConfig(ctx, c)
+	if err != nil {
+		return nil, dbFailure("dm_pool", err)
+	}
+	if err = p.Ping(ctx); err != nil {
+		p.Close()
+		return nil, dbFailure("dm_connection", err)
+	}
+	return &DMs{p, model, d.policy, DevAccount(key)}, nil
+}
+func (d *DMs) Close()          { d.pool.Close() }
+func (d *DMs) Account() string { return d.account }
+func (d *DMs) Process(ctx context.Context) error {
+	s := &historyStore{pool: d.pool, worker: newID(), policy: d.policy}
+	var event *string
+	var generation int64
+	var reason string
+	err := s.pool.QueryRow(ctx, `select event_id::text,generation,reason from run.pick(null,$1,$2::jsonb||'{"DM":true}')`, s.worker, s.policy).Scan(&event, &generation, &reason)
+	if err != nil {
+		return dbFailure("dm_claim", err)
+	}
+	if generation == 0 {
+		return nil
+	}
+	a := NewAgent(d.model)
+	var data []byte
+	err = s.pool.QueryRow(ctx, "select * from run.admit_dm($1,$2,$3,$4)", *event, s.worker, generation, d.account).Scan(&s.run, &s.root, &s.generation, &s.revision, &a.sessionID, &data)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errors.New("dm_authority_changed")
+	}
+	if err != nil {
+		return dbFailure("dm_admit", err)
+	}
+	var m dmManifest
+	if json.Unmarshal(data, &m) != nil || m.Source.Session != a.sessionID || m.Source.ID == "" {
+		return errors.Join(errors.New("invalid_dm_manifest"), s.end("failed"))
+	}
+	// Admission already committed the input. Use a fresh in-memory projection
+	// without re-submitting it through the developer queue.
+	a.store, a.dm, a.inputKey = s, &m, m.Source.ID
+	a.tool, a.toolsEnabled = registerSendMessage(m.Audience), true
+	_, err = a.RunAgent(ctx, m.Body, TurnContext{}, nil)
+	return errors.Join(err, s.end("interrupted"))
 }

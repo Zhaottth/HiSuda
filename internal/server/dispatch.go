@@ -88,11 +88,21 @@ func (c *customers) start(parent context.Context) func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for ctx.Err() == nil {
-			batch, stop := context.WithTimeout(ctx, 2*time.Second)
+			batch := ctx
+			var stop context.CancelFunc
+			if name != "dm" {
+				batch, stop = context.WithTimeout(ctx, 2*time.Second)
+			}
 			err := step(batch)
-			stop()
+			if stop != nil {
+				stop()
+			}
 			if err != nil && ctx.Err() == nil {
-				log.Printf("product_%s_unconfirmed", name)
+				if name == "dm" {
+					log.Printf("dm_step: %v", err)
+				} else {
+					log.Printf("product_%s_unconfirmed", name)
+				}
 			}
 			select {
 			case <-ctx.Done():
@@ -101,6 +111,10 @@ func (c *customers) start(parent context.Context) func() {
 			case <-ticker.C:
 			}
 		}
+	}
+	if c.dm != nil {
+		wg.Add(1)
+		go loop("dm", c.messagesReady, 250*time.Millisecond, c.dm.Process)
 	}
 	if c.dir != nil {
 		wg.Add(2)
@@ -113,6 +127,9 @@ func (c *customers) start(parent context.Context) func() {
 	}
 }
 func (c *customers) close() {
+	if c.dm != nil {
+		c.dm.Close()
+	}
 	if c.dir != nil {
 		c.worker.Close()
 		if err := c.dir.Close(); err != nil {

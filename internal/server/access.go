@@ -14,6 +14,8 @@ import (
 )
 
 type customers struct {
+	dm              *runtime.DMs
+	messagesReady   chan struct{}
 	control, worker *pgxpool.Pool
 	dir             *os.Root
 	policy          runtime.Dispatch
@@ -22,8 +24,12 @@ type customers struct {
 	passwords       chan struct{}
 }
 
-func openCustomers(ctx context.Context, d *runtime.Database, p runtime.Dispatch) (*customers, error) {
-	if os.Getenv(runtime.DevKey) != "" || os.Getenv("HISUDA_DEV_TOKEN") != "" || os.Getenv("HISUDA_MIGRATION_PASSWORD") != "" || os.Getenv("HISUDA_RUNTIME_PASSWORD") != "" || d.DevBot != "" {
+func openCustomers(ctx context.Context, d *runtime.Database, p runtime.Dispatch, model runtime.ModelInterface) (*customers, error) {
+	mode := os.Getenv("HISUDA_DM_MODE")
+	if mode != "" && mode != "publish_complete" {
+		return nil, errors.New("invalid_dm_mode")
+	}
+	if mode == "" && (os.Getenv(runtime.DevKey) != "" || os.Getenv("HISUDA_RUNTIME_PASSWORD") != "") || os.Getenv("HISUDA_DEV_TOKEN") != "" || os.Getenv("HISUDA_MIGRATION_PASSWORD") != "" || d.DevBot != "" {
 		return nil, errors.New("mixed_credentials")
 	}
 	cfg, err := d.Connection("hisuda_api")
@@ -70,6 +76,14 @@ func openCustomers(ctx context.Context, d *runtime.Database, p runtime.Dispatch)
 			db.Close()
 			return nil, err
 		}
+	}
+	if mode != "" {
+		c.dm, err = runtime.OpenDMs(ctx, d, model)
+		if err != nil {
+			c.close()
+			return nil, err
+		}
+		c.messagesReady = make(chan struct{}, 1)
 	}
 	return c, nil
 }
@@ -122,7 +136,7 @@ func (c *customers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reject(w, 503, "database_unavailable")
 			return
 		}
-		reply(w, 200, map[string]any{"version": 1, "mode": "customer", "password": "available", "sms": "unconfigured", "oauth": "unconfigured", "inference": false})
+		reply(w, 200, map[string]any{"version": 1, "mode": "customer", "password": "available", "sms": "unconfigured", "oauth": "unconfigured", "inference": c.dm != nil})
 		return
 	case "POST /api/auth/challenges":
 		c.challenge(w, r)
@@ -164,6 +178,10 @@ func (c *customers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			c.operation(w, r, token, parts)
 			return
 		}
+	}
+	if (len(parts) == 4 || len(parts) == 5) && parts[0] == "api" && parts[1] == "rooms" && uuid.MatchString(parts[2]) && parts[3] == "messages" {
+		c.messages(w, r, token, parts)
+		return
 	}
 	c.bots(w, r, token)
 }

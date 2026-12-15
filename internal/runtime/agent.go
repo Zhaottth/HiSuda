@@ -312,6 +312,7 @@ func (f *FollowUpQueue) requeueFront(item QueuedInput) {
 // AgentState has one owner, the session's synchronous RunAgent caller.
 // Steering and follow-up inputs may arrive concurrently through their queues.
 type AgentState struct {
+	dm              *dmManifest
 	store           *historyStore
 	inputKey        string
 	needsResume     bool
@@ -632,6 +633,12 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 			}
 			if e := a.store.receipt(&modelAttempt, "succeeded", proof, &fact{Kind: "tool_call", Request: end.RequestID, Call: end.Call.ID, Message: &Message{Role: "assistant", Call: end.Call}}); e != nil {
 				return receipts, e
+			}
+			if a.dm != nil {
+				if err := scope.Err(); err != nil {
+					return receipts, err
+				}
+				return receipts, a.sendMessage(scope.Context(), end)
 			}
 			// Pre-dispatch safe point: if steering arrived before the tool was
 			// dispatched, skip the undispatched call with a paired result and let

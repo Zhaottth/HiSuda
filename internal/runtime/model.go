@@ -251,7 +251,7 @@ type ModelReply struct {
 	Usage                                             Usage
 }
 
-// ModelRequest is a single-use developer permit with no public audience.
+// ModelRequest is a single-use permit. Public output needs a separate release check.
 type ModelRequest struct {
 	spec    ModelSpec
 	claimed *atomic.Bool

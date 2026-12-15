@@ -252,3 +252,32 @@ func (s *historyStore) startModel(ctx context.Context, req *ModelRequest) (attem
 	err = s.transition(ctx, &x, "dispatching", nil, &fact{Kind: "control", Request: spec.RequestID, State: "request_started", Inputs: spec.InputIDs})
 	return x, err
 }
+
+// A DM never loads the personal Main into the model projection. The committed
+// input is the entire permitted source set in this first customer boundary.
+type dmManifest struct {
+	Body     string
+	Read     string `json:"read_scope"`
+	Audience string `json:"audience_scope"`
+	Release  string `json:"release_manifest"`
+	Source   struct {
+		ID               string `json:"source"`
+		Session, Account string
+	} `json:"request_source_manifest"`
+}
+
+func (m *dmManifest) project(spec *ModelSpec, history []Entry, tool ToolSpec) error {
+	if len(history) != 1 || history[0].InputID != m.Source.ID || history[0].Message != (Message{Role: "user", Content: m.Body}) ||
+		spec.Account != m.Source.Account || m.Audience == "" || m.Read == "" || m.Release == "" || tool != registerSendMessage(m.Audience).spec {
+		return errors.New("dm_source_mismatch")
+	}
+	spec.Purpose = "dm.reply"
+	spec.OutputMode = "publish_complete"
+	spec.ModelConfigVersion += "+responses-send-v1"
+	spec.SourceSnapshotRef, spec.RequestSourceManifestRef = m.Read, m.Release
+	spec.AudienceScopeRef, spec.ReleaseManifestRef = m.Audience, m.Release
+	spec.InputIDs = []string{m.Source.ID}
+	spec.Messages = []Message{history[0].Message}
+	spec.ToolSpecs = []ToolSpec{tool}
+	return nil
+}
