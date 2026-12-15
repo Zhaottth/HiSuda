@@ -188,6 +188,28 @@ func (m *cancelModel) Complete(ctx context.Context, req *runtime.ModelRequest) (
 }
 
 func checkCancelContracts(t *testing.T) {
+	t.Run("stream_seal_cannot_mask_revocation", func(t *testing.T) {
+		t.Setenv("HISUDA_DEV_TOOLS", "multiply_integers")
+		scope := runtime.NewCancellationScope(t.Context(), time.Time{})
+		defer scope.Close()
+		m := &cancelModel{stream: func(ctx context.Context, s runtime.ModelSpec, emit func(runtime.ModelDelta) error) (runtime.ModelEnd, error) {
+			scope.Revoke()
+			return runtime.ModelEnd{State: "completed", ModelReply: runtime.ModelReply{
+				RequestID: s.RequestID, FinishReason: "tool_calls",
+				Call: runtime.ToolCall{ID: "sealed", Name: "multiply_integers", Arguments: `{"a":3,"b":7}`},
+			}}, nil
+		}}
+		a := runtime.NewAgent(m)
+		ends, err := a.RunAgent(scope.Context(), "multiply", runtime.TurnContext{}, func(runtime.ModelDelta) error { return nil })
+		h := a.History()
+		var result runtime.ToolOutcome
+		if runtime.TerminationReasonOf(err) != runtime.TerminationRevoked || len(ends) != 1 || m.calls.Load() != 1 ||
+			len(h) != 3 || h[1].Message.Call.ID != "sealed" || h[2].Message.ToolCallID != "sealed" ||
+			json.Unmarshal([]byte(h[2].Message.Content), &result) != nil || result.Executed || result.Code != "revoked" {
+			t.Fatalf("revoked tool: ends=%d history=%d err=%v result=%+v", len(ends), len(h), err, result)
+		}
+	})
+
 	// 1. Pre-canceled scope must not record input or dispatch model.
 	t.Run("pre_canceled", func(t *testing.T) {
 		m := &cancelModel{}

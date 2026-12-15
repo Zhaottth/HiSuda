@@ -216,3 +216,17 @@ try {
 - **本批外部调用与费用汇总**：共 **9 次真实 OpenAI 请求**（T05.01 初验 2 次 + T05.02 2 次 + T05.03 3 次 + T05.01 修后复验 2 次）。其中 4 次完成请求回传 `confirmed` 用量合计 **1,162 入 / 144 出**，按 Astra 短文本单价（输入 8 美元/百万、输出 40 美元/百万）估算 **0.015056 美元**（`cached_tokens=0`）；其余 5 次在流完成前中止或超时，用量均为 `unknown`，实际扣费以供应商账单为准。无其他外部调用。
 - **未验证范围**：尚未接入 PostgreSQL 持久化（T06）、持久 Run/Event/Effect/租约与重启恢复（T07）、产品授权/预算/公开消息发布（T08–T09）、后台子代理保护（T11）及多端联测（§27.9.1/§27.9.3 其余项）；WSL2 本批仅运行离线构建与竞态测试。
 - **回退与下一步**：本地按依赖逆序 `git revert <T05.03提交>`、`git revert 8fdefb6`、`git revert 2ef6585`（并视需要撤销 `0b27b41`）。最小 Go Agent 闭环（T00–T05）已全部实测通过，未推送、未部署、未创建 CI。下一批 **V2-04** 从 `T06.01` 开始，依次 `T06.01 → T06.02 → T06.03`（按最新索引在 `T06.02` 核对 Session 与房间字段）。
+
+## V2-03 最新分册复核与并发回归
+
+2026-12-15，时间均为 UTC+8。复核基线为 `v2-03` 的 `629a7085a7fc4f659ed83bb6097fb791b49c9372`。开始时已跟踪文件无改动，保留未跟踪的 `hisuda_v2/`。内外两份索引一致，原稿 SHA-256 与分册声明的 `5f637f3bb4bf09de7b3c06d84b046378c7e38c4c13c65a0bfa8ad80b25fe5691` 相符。按 00 的续开发指引、01 的 §25.1、§25.3–4、02 的九张卡及 §6.3、§6.9、§10.3.1、§27.9.1、§27.9.3 核对。
+
+- 范围限定为本报告 `README.md`、`internal/runtime/agent.go` 和同目录 `t05_01_test.go`、`t05_02_test.go`、`t05_03_test.go`。只修复流终态与撤权、插话冲突及并发输入排序，按卡补回归。停在 V2-03，不接数据库、服务、产品发布或子代理。
+- V2-01 与 V2-02 只读复核。前六卡的 CLI、受限请求、原生流、连续历史、工具与续答均有提交及上文验收记录。适配器实发前的编码测试复现 Chat 静态 306 字节、共享 410 字节，Responses 共享 788 字节，摘要与上文一致。动态时间、快照与召回只在本轮尾部。工具定义和参数顺序稳定，首请求 `auto`，工具结果续答 `none`。真实直接回答与工具往返分别见上文 V2-02 E 组及 V2-03 三请求记录。未改这两批。
+- Windows amd64，Go 1.27.5、LLVM-MinGW clang 23.1.7，`GOTOOLCHAIN=local`、`GOPROXY=off`、`CGO_ENABLED=1`，沿用上文 go.mod 摘要与模型配置版本，无数据库版本。21:33:59–21:34:18，`go mod verify`、`go build -mod=readonly -o <临时输出> ./cmd/hisuda`、帮助、版本、`go vet ./...`、`go test -v -count=1 ./...`、`go test -race -count=3 -shuffle=on ./...` 均退出 0。七个需要实调的测试入口报告跳过。用 `go test -overlay` 在原提交上临时加入下列反例，分别复现失败。修复后按卡运行定向测试并复跑全套离线回归。本次不启用付费模型，原始实调与本次离线证据分列。
+
+### T05.01 流终态与撤权
+
+21:35:27 首败。已组装完整调用的流在返回时收到撤权，原实现把终态改成 canceled，随后协议检查返回 `invalid_response`，历史仅有输入。临时用例 `stream_seal_cannot_mask_revocation` 退出 1。改 `internal/runtime/agent.go` 保留适配器的终态，由已有循环在交付与派发时核对取消。补 `internal/runtime/t05_01_test.go`。撤权返回 `revoked`，调用与未执行结果配对一次，不再发下一请求。
+
+21:37:27–43，`go test -v -count=1 -run '^(TestT0501|TestCancelContracts|TestToolCancelUnknown|TestT0501ToolInFlightCancelAndUnknown|TestToolLoop)$' ./...` 和 `go test -race -count=3 -run '^(TestCancelContracts|TestT0501ToolInFlightCancelAndUnknown|TestToolCancelUnknown|TestToolLoop)$' ./internal/runtime` 均退出 0。离线 pass，包括未确认停止为 Unknown、超时、取消和撤权。TestT0501 的实调部分 not_run。

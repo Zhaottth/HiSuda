@@ -671,12 +671,9 @@ func validCall(call ToolCall) bool {
 
 func (a *AgentState) request(scope *CancellationScope, req *ModelRequest, emit func(ModelDelta) error) (ModelEnd, error) {
 	if emit != nil {
-		end, err := a.model.Stream(scope.Context(), req, emit)
-		if reason := scope.Reason(); reason != TerminationNone {
-			end.State = "canceled"
-			end.Termination = reason
-		}
-		return end, err
+		// RunAgent checks cancellation before delivery and tool dispatch.
+		// Keep a sealed result intact so a revoked call still gets its outcome.
+		return a.model.Stream(scope.Context(), req, emit)
 	}
 	reply, err := a.model.Complete(scope.Context(), req)
 	end := ModelEnd{ModelReply: reply, State: "failed"}
