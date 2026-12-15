@@ -82,6 +82,7 @@ type SteeringQueue struct {
 	seen               map[string]QueuedInput
 	receivedOrder      []QueuedInput
 	projected          map[string]bool
+	stopped            map[string]bool
 	processed          map[string]bool
 	interruptPlainText func()
 }
@@ -90,7 +91,7 @@ func newSteeringQueue() *SteeringQueue {
 	return &SteeringQueue{
 		seen:      make(map[string]QueuedInput),
 		projected: make(map[string]bool),
-		processed: make(map[string]bool),
+		processed: make(map[string]bool), stopped: make(map[string]bool),
 	}
 }
 
@@ -221,7 +222,9 @@ func (q *SteeringQueue) Watermarks() InputWatermarks {
 			}
 		} else {
 			procContiguous = false
-			w.PendingIDs = append(w.PendingIDs, item.ID)
+			if !q.stopped[item.ID] {
+				w.PendingIDs = append(w.PendingIDs, item.ID)
+			}
 		}
 	}
 	return w
@@ -545,7 +548,12 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 			proof := map[string]any{"provider": end.ProviderRequestID, "request": req.spec.RequestID, "usage": end.Usage, "finish": end.FinishReason, "state": end.State}
 			if err != nil && !steeredInterrupt {
 				if e := a.store.receipt(&modelAttempt, "unknown", proof, nil); e != nil {
-					return receipts, e
+					if reason := scope.Reason(); reason != TerminationNone {
+						end.Termination = reason
+						end.State = "canceled"
+						return append(receipts, end), terminationErr(reason, err)
+					}
+					return append(receipts, end), e
 				}
 			}
 			continuation = end.Call.Continuation
@@ -587,6 +595,9 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 			}
 			if end.FinishReason == "stop" && end.Call == (ToolCall{}) && strings.TrimSpace(end.Text) != "" {
 				if reason := scope.Reason(); reason != TerminationNone {
+					if a.store != nil {
+						_ = a.store.receipt(&modelAttempt, "succeeded", proof, nil)
+					}
 					end.State = "canceled"
 					end.Termination = reason
 					receipts = append(receipts, end)
@@ -640,7 +651,11 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 			}
 			if !skip {
 				// Ordinary steering cannot interrupt an already dispatched tool.
-				result = a.executeTool(scope.Context(), runID, end.RequestID, pinned, end.Call)
+				result = a.executeTool(scope.Context(), runID, end.RequestID, pinned, end.Call, func(done <-chan ToolOutcome) {
+					if a.store != nil {
+						a.store.keepLate(runID, toolAttempt, done)
+					}
+				})
 			}
 			body, encodeErr := json.Marshal(result)
 			if encodeErr != nil {
@@ -662,6 +677,9 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 				e = a.store.receipt(&toolAttempt, state, map[string]any{"result": result}, &rf)
 			}
 			if e != nil {
+				if reason := scope.Reason(); reason != TerminationNone {
+					return receipts, terminationErr(reason, e)
+				}
 				return receipts, e
 			}
 			a.appendEntry(Entry{RequestID: end.RequestID, Message: Message{Role: "assistant", Call: end.Call}}, Entry{RequestID: end.RequestID, Message: reply})

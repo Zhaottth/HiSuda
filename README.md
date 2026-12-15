@@ -1,6 +1,6 @@
 # hisuda
 
-> **当前交付进度**：`V2-01`（T00.01–T02.01）`pass` · `V2-02`（T03.01–T04.02）`pass` · `V2-03`（T05.01–T05.03）`pass` · [V2-04](#v2-04-数据库与持久历史)（T06.01–03）`pass` · **下一批次 V2-05**（T07.01 → T07.02 → T07.03 → T07.04）。请勿从零重做已通过批次，详见 [AGENTS.md](AGENTS.md) 与下方各批记录。
+> **当前交付进度**：`V2-01`（T00.01–T02.01）`pass` · `V2-02`（T03.01–T04.02）`pass` · `V2-03`（T05.01–T05.03）`pass` · [V2-04](#v2-04-数据库与持久历史)（T06.01–03）`pass` · [V2-05](#v2-05-租约调度与恢复)（T07.01–04）开发域 `pass` · **下一批次 V2-06**（T08.01 → T08.02 → T08.04 → T08.05）。请勿从零重做已通过批次，详见 [AGENTS.md](AGENTS.md) 与下方各批记录。
 
 仅供本地开发。唯一命令入口是 `cmd/hisuda`。在仓库根目录用 PowerShell 运行，锁定本机 Go 1.27.5，不隐式下载工具链。
 
@@ -315,7 +315,7 @@ Windows amd64 与 WSL linux/amd64 最终均执行 `go mod verify`、`go build -m
 
 开工用 bash tests/pg.sh go test -v -count=1 -run '^TestT0603$' ./... 复验通过。schema 3，替换临时连接锁，独立短事务领取，按 §21.9 在同一准入事务取得 Bot 和 Session、生成 Run、记录输入及确认 Event，续租不改变历史头。修复 SQL 名称歧义、旧测试对连接失效的假设，历史升级回归显式开启原生乘法权限。WSL 同命令 TestT0701 及 history 模式加 -race，upgrade 模式 -race 的 TestT060[23]，Windows go test ./... 均退出 0。旧持有者拒写、双进程单写、未完成输入续接、丢失领取恢复、v2 历史不变、漂移及未知版本拒绝。无模型外发，子代理未验。下一项 T07.02。
 
-### T07.02 · 开发域模型及原生工具
+### T07.02 · pass（开发域模型及原生工具）
 
 基线 cafc102，schema 4。以实际请求和调用 ID 建立稳定键，先提交意图，登记代次与采用历史后发出，回执与对应历史同事务。WSL 用上一节命令 TestT0702，普通及 -race 退出 0。受控传输样本与真库、原生乘法验证准备后重开、派发事务失败回滚、回执丢失、过期接管、终态重读、旧代次不得覆盖和同键异参拒绝。T0602、03 回归通过。仅支持同步开发适配器。未知不重发，异步供应商协议、账务与正式产品授权未验。
 
@@ -328,3 +328,45 @@ Windows amd64 与 WSL linux/amd64 最终均执行 `go mod verify`、`go build -m
 WSL 同入口 TestT0703 普通与 -race 退出 0。100/40 条积压，权重 1/2，24 次得到 8/16（约 334 ms，含测试进程开销），验证槽 0/1/2/5、老化、期限、长步拒借、等待让位、同一进程慢请求不挡独立目标。history 模式 TestT0701、upgrade 模式 T0602–03 加 -race 退出 0。
 
 实调入口同 T07.02，替换卡号及测试名。22:40 +08:00，两个同租户不同 Bot 的 CLI 在同一 PG 真正重叠，两次均 stop，23 片，95 入 26 出，各 0.001800 美元估算。96b7cd5d847406c0425f44cfbdac5695 / req_d6705fdd233e40698c2140d246b2af1d，3.294 秒。86a85ad3399d47fc3389373d38946557 / req_24325e9edb0f48a4baefb224a2805183，6.343 秒。随后增加独立扫描、模型零容量等待及同进程回归，未重复付费。客户 DM、真实子代理与设备待原批次。下一项 T07.04。
+
+### T07.04 · pass（开发域控制与恢复）
+
+基线 770b758，schema 6–8。CLI 在 stderr 返回可定位的 root_id 与 run_id。Ctrl+C 停止当前激活，其他进程可用以下两个互斥的入口。以同一受限配置和运行身份执行，不要求模型密钥。ID 使用原输出的 UUID。
+
+```text
+hisuda cancel --config deploy/dev.toml --run ID
+hisuda cancel --config deploy/dev.toml --root ID
+hisuda chat --config deploy/dev.toml --resume
+```
+
+取消先更新数据库，按目标使旧代次失效，再通过 NOTIFY 和周期复查通知持有者。控制连接与普通派发分开。Root 取消重放不重复加代次。尚未证明上游终结时回报 stop_requested outcome_unknown。已取消的未处理输入仍留历史，恢复投影不会自动重启。迟到工具证据在进程仍存活的有界窗口内补记，失联且无可信回执继续保留 unknown。恢复只对具备真实模型回执且证明未派发的工具补唯一 skipped 配对，不虚构旧历史。
+
+**实调记录**　2026-12-15 22:45 +08:00，schema 6，WSL 的 live T07.04 定向命令退出 0，两个合成输入均在真实流开始后停止。重启子进程移除密钥。
+
+| 场景 | 请求及观察 | 恢复结果 |
+|---|---|---|
+| 跨进程根取消 | a735db1909d3d7e75e6888deb589b822 / req_d08c5fa8362d49979cd6b32c95848514，10 片，3.223 秒，停止受理 19.48 ms | 本地 user_canceled，nothing_pending，原 Effect unknown |
+| 强制结束 Go 主程序 | 08a396099d86791921d339f826bead2e，2.182 秒，未获得供应商 ID。隔离库将旧租约推进到期 | request_outcome_unknown，原 Effect unknown，未再次发送 |
+
+审查修复多 Bot 选择、工具取消宽限期后的回执丢失、准备阶段崩溃及恢复时重复占槽风险。schema 7–8 追加恢复与容量约束后，重新执行本地和真库回归，未再调用付费模型。真实 SIGINT 由 WSL 测试进程接收，验证 Run 取消且根代次保持不变。独立目标仍能续租，错误 Bot 被拒绝，跨进程重复取消和迟到观察测试均通过。
+
+### V2-05 工程报告与交接
+
+2026-12-15 +08:00。按 `git log --reverse --format="%h %ai %s" 692d626..HEAD` 查看四卡提交与时间。T07.01 cafc102、T07.02 a406197、T07.03 770b758，T07.04 为本节所在提交。go.sum 与 V2-04 一致。最终开发配置 SHA-256 为 b36d3284bd1a9fa2a3d5d591d959202e9c1f76f65e979eb1af89f3089ec3ee26，模型版本 openai-astra-chat-low-v1。实际改动按提交用 git show --name-only 查询。
+
+**最终复验**　沿用 V2-04 的 Windows 和 WSL 离线设置。两端 go mod verify、go build -mod=readonly ./...、go run -mod=readonly ./cmd/hisuda --help、go vet ./...、go test -count=1 ./...（Windows JSON，WSL verbose）和 go test -race -count=3 -shuffle=on ./... 全部退出 0。各 151 项通过，14 项跳过，0 失败。7 个原模型入口未开，7 个 PG 入口在下列专用测试中单独取证。Windows 原生 PostgreSQL 未验。
+
+WSL PG 18.7 配套 libpq，在非 root 下逐条执行，22:49–22:50 +08:00 最终均退出 0。仅统计目标测试真正执行的输出。每次使用一次性 SCRAM 集群，空库或增量迁移竞争、重复应用、低权登录、漂移和未知版本拒绝均由脚本检查。
+
+```bash
+bash tests/pg.sh rollback
+bash tests/pg.sh upgrade go test -v -race -count=1 -run '^TestT060[23]$' ./...
+bash tests/pg.sh history go test -v -race -count=1 -run '^TestT0701$' ./...
+bash tests/pg.sh go test -v -race -count=1 -run '^TestT0702$' ./...
+bash tests/pg.sh go test -v -race -count=1 -run '^TestT0703$' ./...
+bash tests/pg.sh go test -v -race -count=1 -run '^TestT0704$' ./...
+```
+
+**外发与限制**　5 次真实模型请求，无自动重试。3 次确认 286 入、56 出，估算合计 0.004528 美元。另 2 次中止的用量、费用和上游终态未知，不能据此断言实际总额。未查询账单。实调分卡在对应开发版本执行，后续修复只重跑本地回归。未测产品 DM、公开重放、真实子代理或 Box，未开启生产、用户预算和身份通路。原生乘法以本机结果单列。仅使用隔离合成数据，未部署、推送或创建 CI。
+
+**回退与下一批**　停止领取和外发，保存原操作证据。按 git log 所列 T07.04 到 T07.01 逆序逐项 git revert，以对应配置重建空测试库，禁止回改 SQL 或让旧程序写入新库。已发生的外部调用不可撤销。下一批 V2-06 按 T08.01（T05.03）→ T08.02（T08.01、T07.02）→ T08.04（T08.01、T07.01）→ T08.05（T08.04、T07.04、T07.03）推进。

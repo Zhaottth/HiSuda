@@ -4,10 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"time"
-
 	"slices"
 	"strings"
+	"time"
 )
 
 func optional(s string) any {
@@ -28,12 +27,18 @@ func (s *historyStore) admit(ctx context.Context, ev, pending string) error {
 	}
 	var rid, root string
 	var generation int64
-	err := s.pool.QueryRow(ctx, "select * from run.admit($1,$2,$3,$4,$5,$6,$7)", optional(ev), s.worker, claim, s.revision, optional(s.run), s.generation, optional(pending)).Scan(&rid, &root, &generation, &s.revision)
+	err := s.pool.QueryRow(ctx, "select * from run.admit_checked($1,$2,$3,$4,$5,$6,$7,$8)", optional(ev), s.worker, claim, s.revision, optional(s.run), s.generation, optional(pending), s.policy.Capacity).Scan(&rid, &root, &generation, &s.revision)
 	if err != nil {
 		return dbFailure("admit", err)
 	}
 	if s.run == "" {
 		s.run, s.root, s.generation = rid, root, generation
+		s.control.Lock()
+		s.active = rid
+		s.control.Unlock()
+		if s.started != nil {
+			s.started(root, rid)
+		}
 	}
 	return nil
 }
@@ -57,12 +62,18 @@ func (s *historyStore) end(action string) error {
 	}
 	err := s.step(action)
 	s.run = ""
+	s.control.Lock()
+	s.active = ""
+	s.control.Unlock()
 	if err != nil {
 		s.failed = true
 	}
 	return err
 }
 func (s *historyStore) watch(scope *CancellationScope) func() {
+	ctx, cancel := context.WithCancel(context.Background())
+	listener := make(chan struct{})
+	go func() { defer close(listener); s.listen(ctx, scope, s.run, s.generation) }()
 	done := make(chan struct{})
 	stopped := make(chan struct{})
 	go func() {
@@ -87,7 +98,7 @@ func (s *historyStore) watch(scope *CancellationScope) func() {
 			}
 		}
 	}()
-	return func() { close(done); <-stopped }
+	return func() { cancel(); close(done); <-stopped; <-listener }
 }
 func (a *AgentState) recoverInput(ctx context.Context) error {
 	s := a.store
@@ -169,16 +180,10 @@ func (s *historyStore) transition(ctx context.Context, x *attempt, state string,
 	}
 	defer tx.Rollback(context.Background())
 	if state == "dispatching" {
-		if strings.HasPrefix(x.op, "model/") {
-			var ok bool
-			if err = tx.QueryRow(ctx, "select run.model_slot($1,$2,$3,$4)", s.run, s.worker, s.generation, s.policy).Scan(&ok); err != nil {
-				return dbFailure("model_slot", err)
-			}
-			if !ok {
-				return errModelQueue
-			}
+		err = tx.QueryRow(ctx, "select run.begin_attempt($1,$2,$3,$4,$5,$6)", s.run, s.worker, s.generation, x.op, x.rev, s.policy).Scan(&x.generation)
+		if err == nil && x.generation == 0 {
+			return errModelQueue
 		}
-		err = tx.QueryRow(ctx, "select run.dispatch_effect($1,$2,$3,$4,$5)", s.run, s.worker, s.generation, x.op, x.rev).Scan(&x.generation)
 	} else {
 		proof["schema_version"] = 1
 		_, err = tx.Exec(ctx, "select run.observe_effect($1,$2,$3,$4,$5,$6,$7,$8)", s.run, s.worker, s.generation, x.op, x.generation, x.rev+1, state, proof)
@@ -202,7 +207,11 @@ func (s *historyStore) transition(ctx context.Context, x *attempt, state string,
 func (s *historyStore) receipt(x *attempt, state string, proof map[string]any, f *fact) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	return s.transition(ctx, x, state, proof, f)
+	err := s.transition(ctx, x, state, proof, f)
+	if err != nil && s != nil {
+		_, _ = s.pool.Exec(ctx, "select run.late_fact($1,$2,$3,$4,$5)", x.op, x.generation, s.run, s.worker, proof)
+	}
+	return err
 }
 func (s *historyStore) startModel(ctx context.Context, req *ModelRequest) (attempt, error) {
 	var x attempt

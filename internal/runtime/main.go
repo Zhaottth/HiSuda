@@ -5,8 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os"
-	"os/signal"
+
 	"time"
 )
 
@@ -38,6 +37,7 @@ func ChatSession(parent context.Context, in io.Reader, out, errOut io.Writer, mo
 		}
 		defer agent.store.close()
 		agent.inputKey = key
+		agent.store.started = func(root, run string) { fmt.Fprintf(errOut, "root_id=%s run_id=%s\n", root, run) }
 	}
 	var lastItem string
 	var emit func(ModelDelta) error
@@ -67,7 +67,7 @@ func ChatSession(parent context.Context, in io.Reader, out, errOut io.Writer, mo
 		}
 		read = true
 		lastItem = ""
-		ctx, cancel := signal.NotifyContext(parent, os.Interrupt)
+		ctx, cancel := agent.store.interrupt(parent, d)
 		var ends []ModelEnd
 		var err error
 		if resume {

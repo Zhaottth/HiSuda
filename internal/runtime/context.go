@@ -191,6 +191,9 @@ func (r *recovery) finish(a *AgentState, data []byte) error {
 
 // Re-enter the same loop without inserting a synthetic input or replaying a tool.
 func (a *AgentState) resume(ctx context.Context, emit func(ModelDelta) error) ([]ModelEnd, error) {
+	if a.store != nil && a.store.unsent != nil && !a.toolsEnabled {
+		return nil, errors.New("tool_context_unavailable")
+	}
 	if err := a.recoverInput(ctx); err != nil {
 		return nil, err
 	}
@@ -199,6 +202,17 @@ func (a *AgentState) resume(ctx context.Context, emit func(ModelDelta) error) ([
 	}
 	if reason := reasonFromContext(ctx); reason != TerminationNone {
 		return nil, terminationErr(reason, nil)
+	}
+	if s := a.store; s != nil && s.unsent != nil {
+		f := s.unsent
+		if err := s.pool.QueryRow(ctx, "select run.skip_unsent($1,$2,$3,$4,$5,$6)", s.run, s.worker, s.generation, s.revision, f.Request, f.Call).Scan(&s.revision); err != nil {
+			s.end("interrupted")
+			return nil, dbFailure("skip_unsent", err)
+		}
+		reply := Message{Role: "tool", ToolCallID: f.Call, Content: `{"status":"KnownFailure","code":"skipped","executed":false}`}
+		a.appendEntry(Entry{RequestID: f.Request, Message: *f.Message}, Entry{RequestID: f.Request, Message: reply})
+		a.postTool = true
+		s.unsent = nil
 	}
 	if a.postTool && !a.toolsEnabled {
 		return nil, errors.New("tool_context_unavailable")

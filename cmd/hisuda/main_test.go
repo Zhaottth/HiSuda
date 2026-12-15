@@ -19,6 +19,9 @@ func TestT0001(t *testing.T) {
 		{"empty", nil, 2, "Usage:"},
 		{"unknown", []string{"--unknown"}, 2, "Usage:"},
 		{"extra", []string{"--version", "extra"}, 2, "Usage:"},
+		{"cancelScope", []string{"cancel", "--config", "unused"}, 2, "Usage:"},
+		{"badRun", []string{"cancel", "--config", "unused", "--run", "invalid"}, 2, "Usage:"},
+		{"twoScopes", []string{"cancel", "--config", "unused", "--run", "one", "--root", "two"}, 2, "Usage:"},
 		{"missingConfig", []string{"chat", "--config"}, 2, "Usage:"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

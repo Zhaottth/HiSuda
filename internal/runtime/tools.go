@@ -13,10 +13,10 @@ import (
 )
 
 const (
-	maxArgumentBytes        = 256
-	maxFactor         int64 = 1_000_000
-	maxProduct              = maxFactor * maxFactor
-	defaultCancelGrace      = 25 * time.Millisecond
+	maxArgumentBytes         = 256
+	maxFactor          int64 = 1_000_000
+	maxProduct               = maxFactor * maxFactor
+	defaultCancelGrace       = 25 * time.Millisecond
 )
 
 // Value-only spec: each model request pins its own immutable copy. The local
@@ -141,7 +141,7 @@ func (a *AgentState) cancelGrace() time.Duration {
 	return defaultCancelGrace
 }
 
-func (a *AgentState) executeTool(parent context.Context, run, request string, pinned ToolSpec, call ToolCall) ToolOutcome {
+func (a *AgentState) executeTool(parent context.Context, run, request string, pinned ToolSpec, call ToolCall, late ...func(<-chan ToolOutcome)) ToolOutcome {
 	tool := a.tool
 	if tool.handle == nil || call.Name != tool.spec.Name || pinned != tool.spec ||
 		run == "" || request == "" || call.ID == "" || a.sessionID == "" {
@@ -180,6 +180,9 @@ func (a *AgentState) executeTool(parent context.Context, run, request string, pi
 		case result = <-done:
 			timer.Stop()
 		case <-timer.C:
+			if len(late) > 0 {
+				late[0](done)
+			}
 			return ToolOutcome{Status: "Unknown", Code: toolCancelCode(toolScope.Reason()), Executed: true}
 		}
 	}

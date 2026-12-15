@@ -66,7 +66,7 @@ func ReadDevConfig(path string) (DevConfig, error) {
 func (d *Database) valid() bool {
 	return d.Environment == "development" && d.Port >= 1024 &&
 		d.Migration == "env:HISUDA_MIGRATION_PASSWORD" && d.App == "env:HISUDA_API_PASSWORD" && d.Run == "env:HISUDA_RUNTIME_PASSWORD" &&
-		d.Apps > 0 && d.Apps <= 32 && d.Runs > 0 && d.Runs <= 32 &&
+		d.Apps > 0 && d.Apps <= 32 && d.Runs >= 2 && d.Runs <= 32 &&
 		d.Total >= d.Apps+d.Runs+1 && d.Total <= 64 &&
 		d.Connect >= 1 && d.Connect <= 10 && d.Lock >= 1 && d.Lock <= d.Statement && d.Statement <= d.Transaction && d.Transaction <= 30
 }
@@ -126,6 +126,11 @@ func (d *Database) Connection(role string) (*pgxpool.Config, error) {
 }
 
 type historyStore struct {
+	unsent            *fact
+	late              sync.WaitGroup
+	control           sync.Mutex
+	active            string
+	started           func(string, string)
 	stopScan          func()
 	policy            Dispatch
 	pool              *pgxpool.Pool
@@ -161,6 +166,7 @@ func (s *historyStore) close() {
 	if s.stopScan != nil {
 		s.stopScan()
 	}
+	s.late.Wait()
 	s.pool.Close()
 }
 
@@ -183,6 +189,7 @@ func openAgent(ctx context.Context, d *Database, model ModelInterface) (*AgentSt
 	}
 	s.stopScan = s.scan(ctx)
 	if e = s.load(ctx, a); e != nil {
+		_, _ = p.Exec(ctx, "select run.reconcile()")
 		s.close()
 		return nil, e
 	}
@@ -249,6 +256,13 @@ func (s *historyStore) record(f fact) error {
 }
 
 func (s *historyStore) load(ctx context.Context, a *AgentState) error {
+	var suppressed []string
+	if err := s.pool.QueryRow(ctx, "select run.suppressed()").Scan(&suppressed); err != nil {
+		return dbFailure("suppressed", err)
+	}
+	for _, id := range suppressed {
+		a.steering.stopped[id] = true
+	}
 	rows, e := s.pool.Query(ctx, "select * from run.read_main()")
 	if e != nil {
 		return dbFailure("read_main", e)
@@ -257,6 +271,7 @@ func (s *historyStore) load(ctx context.Context, a *AgentState) error {
 	var seq, head int64
 	r := recovery{modes: make(map[string]string), requests: make(map[string]bool)}
 	var watermarks []byte
+	stoppedRequests := map[string]bool{}
 	for rows.Next() {
 		var n, parent int64
 		var key string
@@ -269,6 +284,18 @@ func (s *historyStore) load(ctx context.Context, a *AgentState) error {
 		seq++
 		if !valid || seq != n || parent >= n || json.Unmarshal(data, &f) != nil || f.key() != key {
 			return errors.New("history_corrupt")
+		}
+		if f.Kind == "control" {
+			for _, id := range f.Inputs {
+				if a.steering.stopped[id] {
+					stoppedRequests[f.Request] = true
+					a.steering.markProjected(f.Inputs)
+					break
+				}
+			}
+		}
+		if stoppedRequests[f.Request] {
+			continue
 		}
 		if err := r.consume(a, f, n, parent); err != nil {
 			return fmt.Errorf("history seq %d: %w", n, err)
@@ -285,6 +312,17 @@ func (s *historyStore) load(ctx context.Context, a *AgentState) error {
 	}
 	if head != seq+1 {
 		return errors.New("history_head_invalid")
+	}
+	if r.call != nil {
+		var safe bool
+		if err := s.pool.QueryRow(ctx, "select run.unsent_call($1,$2)", r.request, r.call.Call).Scan(&safe); err != nil {
+			return dbFailure("unsent_check", err)
+		}
+		if safe {
+			s.unsent = r.call
+			r.call = nil
+			r.request = ""
+		}
 	}
 	return r.finish(a, watermarks)
 }
