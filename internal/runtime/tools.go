@@ -253,6 +253,35 @@ func (a *AgentState) sendMessage(ctx context.Context, end ModelEnd) error {
 	if err != nil || open != json.Delim('{') {
 		return a.finishSend(ctx, end, nil)
 	}
+	if a.dm.Target != "" {
+		var body string
+		seen := map[string]bool{}
+		for d.More() {
+			tok, e := d.Token()
+			k, ok := tok.(string)
+			if e != nil || !ok || seen[k] {
+				return a.finishSend(ctx, end, nil)
+			}
+			seen[k] = true
+			switch k {
+			case "body":
+				if d.Decode(&body) != nil {
+					return a.finishSend(ctx, end, nil)
+				}
+			case "amend":
+				var change *bool
+				if d.Decode(&change) != nil || change == nil {
+					return a.finishSend(ctx, end, nil)
+				}
+			default:
+				return a.finishSend(ctx, end, nil)
+			}
+		}
+		if strings.TrimSpace(body) == "" || strings.ContainsRune(body, 0) {
+			return a.finishSend(ctx, end, nil)
+		}
+		return a.finishSend(ctx, end, &body)
+	}
 	key, err := d.Token()
 	var body string
 	if err != nil || key != "body" || d.Decode(&body) != nil || d.More() || strings.TrimSpace(body) == "" || strings.ContainsRune(body, 0) {

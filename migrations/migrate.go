@@ -35,6 +35,8 @@ var release = []struct{ file, artifact, schema string }{
 	{"00016_composer_predictions.sql", "2793fd215d3ca582fb60722a9e3d6aa5ac57d04af448f7377db17a7bdc23bc39", "162eb6ca828929ebbf3146921f639c46327fd515a14612bc9c0c13aa7af87bce"},
 	{"00017_tasks.sql", "cb7326ab6e92e9111ab46065ebee8cc1f2bc101734c91aec186d269cfc51301b", "34b631369da8a4f2e422d84bc0b4c475242209d7d5983d882f1ef89a8ea1b0ac"},
 	{"00018_task_guard.sql", "08478da2af85bcfa9713dbca0961500b775fb4dbd95c090d9d2661bfd887287b", "5703c8f5ffefa5afa16570906def643fd52c72c4d8b3c0cad174974978e84a08"},
+	{"00019_task_reentry.sql", "42dc5cb678e869954dcc0c712e41574c137ba4682e89e0584fd061bbc9f275f7", "f0837b856038f3765aa25053e1968504d16f4d3b23f869129b69572a79e9b82e"},
+	{"00020_task_delivery.sql", "e648c3f956e57f436361f0c61f5cfb632caa6261abfcb01b601f1bb89933c68f", "1ef31c755c343b4fe1f2f872eb480e0a0f05908f71cb69f3832fb24724eef36a"},
 }
 
 // Stable catalog properties only. No data, installation-specific OIDs or statistics.

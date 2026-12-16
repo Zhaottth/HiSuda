@@ -232,3 +232,15 @@ func (a *AgentState) resume(ctx context.Context, emit func(ModelDelta) error) ([
 	id := newID()
 	return a.run(ctx, newRequest(id, id, nil, nil), TurnContext{}, emit, a.postTool)
 }
+
+// A change is a proposal tied to the authenticated source. The model cannot
+// choose another room, provide a replacement source or set a revision.
+func (m *dmManifest) sendTool() registeredTool {
+	tool := registerSendMessage(m.Audience)
+	if m.Target != "" {
+		tool.spec.Description = "Reply privately. Set amend only if the user actually changes the referenced work. A question, progress inquiry or conversation is not a change. Keep a mixed request intact."
+		tool.spec.InputSchema = `{"type":"object","properties":{"body":{"type":"string"},"amend":{"type":"boolean"}},"required":["body","amend"],"additionalProperties":false}`
+		tool.spec.SchemaDigest = digest(tool.spec.InputSchema)
+	}
+	return tool
+}

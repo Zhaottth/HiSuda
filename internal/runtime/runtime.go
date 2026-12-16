@@ -271,6 +271,7 @@ func (s *historyStore) startModel(ctx context.Context, req *ModelRequest) (attem
 // input is the entire permitted source set in this first customer boundary.
 type dmManifest struct {
 	Work, Resume bool
+	Target       string
 	Context      string
 	host         *DMs
 	Act          bool
@@ -288,7 +289,7 @@ type dmManifest struct {
 
 func (m *dmManifest) project(spec *ModelSpec, history []Entry, tool ToolSpec) error {
 	if len(history) != 1 || history[0].InputID != m.Source.ID || history[0].Message != (Message{Role: "user", Content: m.Body}) ||
-		spec.Account != m.Source.Account || m.Audience == "" || m.Read == "" || m.Release == "" || (!m.Work && tool != registerSendMessage(m.Audience).spec || m.Work && (!tool.Async || tool.Name != "multiply_integers")) {
+		spec.Account != m.Source.Account || m.Audience == "" || m.Read == "" || m.Release == "" || (!m.Work && tool != m.sendTool().spec || m.Work && (!tool.Async || tool.Name != "multiply_integers")) {
 		return errors.New("dm_source_mismatch")
 	}
 	spec.Purpose = "dm.reply"
@@ -302,7 +303,7 @@ func (m *dmManifest) project(spec *ModelSpec, history []Entry, tool ToolSpec) er
 	if m.Work {
 		spec.OutputMode = "task_act"
 	}
-	if m.Resume {
+	if m.Resume || m.Target != "" {
 		if m.Context == "" {
 			return errors.New("missing_task_observation")
 		}
