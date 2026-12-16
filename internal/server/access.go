@@ -137,13 +137,13 @@ func (c *customers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/events") {
 		parts := strings.Split(r.URL.Path, "/")
-		if len(parts) == 5 && parts[1] == "api" && parts[2] == "rooms" && uuid.MatchString(parts[3]) {
+		if len(parts) == 5 && parts[1] == "api" && (parts[2] == "rooms" || parts[2] == "tasks") && uuid.MatchString(parts[3]) {
 			cookies := r.CookiesNamed(sessionCookie)
 			if len(cookies) != 1 || len(cookies[0].Value) != 64 {
 				reject(w, 401, "login_required")
 				return
 			}
-			c.subscribe(w, r, digest(cookies[0].Value), parts[3])
+			c.subscribe(w, r, digest(cookies[0].Value), parts[3], parts[2] == "tasks")
 			return
 		}
 	}
@@ -204,6 +204,10 @@ func (c *customers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if (len(parts) == 3 || len(parts) == 4) && parts[0] == "api" && uuid.MatchString(parts[2]) {
+		if parts[1] == "tasks" {
+			c.task(w, r, token, parts)
+			return
+		}
 		if parts[1] == "approvals" && (len(parts) == 3 && r.Method == "GET" || len(parts) == 4 && parts[3] == "decision" && r.Method == "POST") {
 			var answer any
 			var in struct {

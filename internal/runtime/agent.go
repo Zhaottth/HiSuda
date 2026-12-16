@@ -675,6 +675,17 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 				if err := scope.Err(); err != nil {
 					return receipts, err
 				}
+				if a.dm.Planning {
+					if e := a.updatePlan(scope.Context(), end); e != nil {
+						return receipts, e
+					}
+					a.dm.Planning, a.dm.Work = false, true
+					a.tool = asyncMultiplyTool()
+					toolsUsed++
+					toolBudget = min(toolsUsed+1, maxTurnTools)
+					req = newRequest(newID(), runID, nil, nil)
+					continue
+				}
 				if a.dm.Work {
 					return receipts, a.startWork(scope.Context(), end)
 				}
@@ -763,7 +774,7 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 
 func validCall(call ToolCall) bool {
 	return strings.TrimSpace(call.ID) != "" && len(call.ID) <= 256 && strings.TrimSpace(call.Name) != "" && len(call.Name) <= 64 &&
-		len(call.Arguments) <= 4096 && utf8.ValidString(call.Arguments) && json.Valid([]byte(call.Arguments))
+		(len(call.Arguments) <= 4096 || call.Name == "UpdateTaskPlan" && len(call.Arguments) <= 65536) && utf8.ValidString(call.Arguments) && json.Valid([]byte(call.Arguments))
 }
 
 func (a *AgentState) request(scope *CancellationScope, req *ModelRequest, emit func(ModelDelta) error) (ModelEnd, error) {

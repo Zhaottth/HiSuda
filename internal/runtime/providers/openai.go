@@ -413,7 +413,7 @@ func encodeResponses(s runtime.ModelSpec) ([]byte, error) {
 	}
 	tool := s.ToolSpecs[0]
 	b := responsesBody{Model: s.ModelRef, Limit: s.OutputLimit, Reasoning: map[string]string{"effort": "low"},
-		Stream: true, Choice: "auto", Tools: []responseTool{{Type: "function", Name: tool.Name, Description: tool.Description, Parameters: json.RawMessage(tool.InputSchema), Strict: true}}}
+		Stream: true, Choice: "auto", Tools: []responseTool{{Type: "function", Name: tool.Name, Description: tool.Description, Parameters: json.RawMessage(tool.InputSchema), Strict: tool.Name != "UpdateTaskPlan"}}}
 	if s.OutputMode == "tool_result_answer" {
 		b.Choice = "none"
 	}
@@ -621,7 +621,11 @@ func (s *responseStream) consume(e responseEvent, in *arrivalReader) error {
 		}
 		switch e.Type {
 		case "response.function_call_arguments.delta":
-			if s.delta.Len()+len(e.Delta) > 4096 {
+			limit := 4096
+			if s.item.Name == "UpdateTaskPlan" {
+				limit = 65536
+			}
+			if s.delta.Len()+len(e.Delta) > limit {
 				return modelError("arguments_too_large")
 			}
 			s.delta.WriteString(e.Delta)

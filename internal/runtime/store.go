@@ -397,16 +397,20 @@ func (d *DMs) Process(ctx context.Context) error {
 	// without re-submitting it through the developer queue.
 	s.notify = func() { d.signalRoom(m.Source.Room) }
 	defer s.notify()
-	m.frames = d.frames && !m.Work && !m.Resume && m.Target == ""
+	m.frames = d.frames && !m.Planning && !m.Work && !m.Resume && m.Target == ""
 	m.host = d
 	a.store, a.dm, a.inputKey = s, &m, m.Source.ID
 	a.tool, a.toolsEnabled = m.sendTool(), true
-	if m.Work {
+	if m.Planning {
+		a.tool = registerPlan()
+	}
+	if m.Work || m.Planning {
 		if d.startMultiply == nil {
 			return errors.Join(errors.New("async_tool_unavailable"), s.end("failed"))
 		}
-		a.tool = registerMultiply()
-		a.tool.spec.Async, a.tool.spec.Yield = true, true
+		if m.Work {
+			a.tool = asyncMultiplyTool()
+		}
 	}
 	_, err = a.RunAgent(ctx, m.Body, TurnContext{}, nil)
 	return errors.Join(err, s.end("interrupted"))

@@ -73,6 +73,12 @@ type registeredTool struct {
 	handle ToolHandler
 }
 
+func asyncMultiplyTool() registeredTool {
+	tool := registerMultiply()
+	tool.spec.Async, tool.spec.Yield = true, true
+	return tool
+}
+
 func registerMultiply() registeredTool {
 	integer := fmt.Sprintf(`{"type":"integer","minimum":%d,"maximum":%d}`, -maxFactor, maxFactor)
 	input := fmt.Sprintf(`{"type":"object","properties":{"a":%s,"b":%s},"required":["a","b"],"additionalProperties":false}`, integer, integer)

@@ -6,7 +6,7 @@ if (!pin)
 
 export default {
   testDir: "../tests/e2e",
-  testMatch: ["t09_03.spec.ts", "t09_04.spec.ts"],
+  testMatch: ["t09_03.spec.ts", "t09_04.spec.ts", "t10_04.spec.ts"],
   workers: 1,
   retries: 0,
   timeout: 100000,

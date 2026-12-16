@@ -1,4 +1,4 @@
-import type { Bot, Snapshot, Preferences, Prediction, PredictionEvent, CancelReason } from "./types";
+import type { Bot, Snapshot, TaskProgress, Approval, Preferences, Prediction, PredictionEvent, CancelReason } from "./types";
 
 const errors: Record<number, string> = {
   401: "登录已失效，请重新登录。",
@@ -69,7 +69,23 @@ async function json<T>(
 
 const roomPath = (room: string) => "/rooms/" + encodeURIComponent(room);
 
+const taskPath = (id: string) => "/tasks/" + encodeURIComponent(id);
+const approvalPath = (id: string) => "/approvals/" + encodeURIComponent(id);
+
 export const client = {
+  progress: (id: string, signal: AbortSignal, cursor?: string) =>
+    json<TaskProgress>(taskPath(id) + "/progress", signal, undefined, undefined, "GET",
+      cursor ? {"Snapshot-Cursor": cursor} : {}),
+  taskEvents: (id: string, cursor: string, signal: AbortSignal) =>
+    request(taskPath(id) + "/events", signal, {Accept: "text/event-stream", "Last-Event-ID": cursor}),
+  control: (task: TaskProgress, action: "pause" | "resume" | "cancel", signal: AbortSignal) =>
+    json(taskPath(task.task_id) + "/" + action, signal, {
+      expected_revision: task.task_revision,
+      pause_revision: action === "resume" ? task.pause_revision : undefined,
+    }),
+  approval: (id: string, signal: AbortSignal) => json<Approval>(approvalPath(id), signal),
+  decide: (approval: Approval, decision: "approve" | "deny", signal: AbortSignal) =>
+    json(approvalPath(approval.id) + "/decision", signal, {expected_revision: approval.revision, decision}),
   account: (signal: AbortSignal) => json<Preferences>("/account", signal),
   preferences: (
     expected_revision: number,

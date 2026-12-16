@@ -274,6 +274,7 @@ func (s *historyStore) startModel(ctx context.Context, req *ModelRequest) (attem
 // A DM never loads the personal Main into the model projection. The committed
 // input is the entire permitted source set in this first customer boundary.
 type dmManifest struct {
+	Planning        bool
 	ApprovedCall    ToolCall `json:"approved_call"`
 	ApprovedRequest string   `json:"approved_request"`
 	Work, Resume    bool
@@ -295,7 +296,7 @@ type dmManifest struct {
 
 func (m *dmManifest) project(spec *ModelSpec, history []Entry, tool ToolSpec) error {
 	if len(history) != 1 || history[0].InputID != m.Source.ID || history[0].Message != (Message{Role: "user", Content: m.Body}) ||
-		spec.Account != m.Source.Account || m.Audience == "" || m.Read == "" || m.Release == "" || (!m.Work && tool != m.sendTool().spec || m.Work && (!tool.Async || tool.Name != "multiply_integers")) {
+		spec.Account != m.Source.Account || m.Audience == "" || m.Read == "" || m.Release == "" || (m.Planning && tool != registerPlan().spec || !m.Planning && !m.Work && tool != m.sendTool().spec || m.Work && (!tool.Async || tool.Name != "multiply_integers")) {
 		return errors.New("dm_source_mismatch")
 	}
 	spec.Purpose = "dm.reply"
@@ -306,6 +307,9 @@ func (m *dmManifest) project(spec *ModelSpec, history []Entry, tool ToolSpec) er
 	spec.InputIDs = []string{m.Source.ID}
 	spec.Messages = []Message{history[0].Message}
 	spec.ToolSpecs = []ToolSpec{tool}
+	if m.Planning {
+		spec.OutputMode = "task_plan"
+	}
 	if m.Work {
 		spec.OutputMode = "task_act"
 	}

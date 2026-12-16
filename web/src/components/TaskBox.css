@@ -1,0 +1,74 @@
+.task-box {
+  width: min(100%, 410px);
+  margin-block: 12px 16px;
+  padding: 5px 12px 7px;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: var(--chat-surface);
+  color: var(--ink);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.task-box .task-header, .task-box summary {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 2px;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 7px;
+}
+.task-box .task-header strong { font-size: 14px; }
+.task-header span, .task-box small, .task-box details div, .task-box .task-note {
+  color: var(--mut);
+  font-size: 12px;
+}
+.task-box .task-header svg:last-child, .task-box summary small { margin-left: auto; }
+.task-box .task-header[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
+.task-box .task-current { padding: 1px 2px 3px 27px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.task-box ol {
+  position: relative;
+  list-style: none;
+  margin: 2px 0 5px;
+  padding: 0;
+  max-height: min(16rem, 34dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.task-box summary::-webkit-details-marker { display: none; }
+.task-box summary:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.task-box summary small, .task-box summary svg { flex-shrink: 0; }
+.task-box summary svg { color: var(--mut); }
+.task-box [data-status="in_progress"] summary { font-weight: 600; }
+.task-box [data-status="in_progress"] svg { color: var(--ink); }
+.task-box [data-status="completed"] summary { color: var(--mut); }
+.task-box details div { margin: 0 0 5px 25px; }
+.task-box fieldset {
+  border: 0;
+  border-top: 1px solid var(--line);
+  padding: 5px 0 0;
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  align-items: center;
+  gap: 2px;
+}
+.task-box fieldset button {
+  font-size: 12px;
+  color: var(--mut);
+  min-height: 32px;
+  padding-inline: 7px;
+  border-radius: 9px;
+}
+.task-box button:hover, .task-box summary:hover { background: var(--hover); }
+.task-box fieldset button.task-primary { background: var(--ink); color: var(--base); margin-left: auto; padding-inline: 11px; }
+.task-box .task-note { width: 100%; padding-block: 5px; }
+.task-box .task-note button { margin-top: 5px; }
+@media (max-width: 430px) {
+  .task-box { padding-inline: 9px; }
+  .task-box fieldset button { padding-inline: 5px; min-height: 36px; }
+  .task-box summary { min-height: 37px; }
+}

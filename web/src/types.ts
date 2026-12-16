@@ -25,6 +25,7 @@ export type Snapshot = {
   last_read_seq: number;
   cursor: string;
   messages: Message[];
+  tasks?: Record<string, string>;
 };
 
 export type Connection = "loading" | "preview" | "live" | "reconnecting" | "forbidden" | "error";
@@ -55,3 +56,53 @@ export type Prediction = {
 };
 export type PredictionEvent = "shown" | "dismissed" | "accepted" | "sent_edited" | "sent_unchanged";
 export type CancelReason = "edit" | "inactive" | "changed" | "dismissed" | "expired" | "offline";
+
+export type TaskStep = {
+  step_id: string;
+  title: string;
+  status: "pending" | "in_progress" | "blocked" | "completed" | "failed" | "skipped" | "cancelled";
+  evidence_refs: string[];
+  verification_level?: "observed" | "user_confirmed" | "agent_report";
+  updated_at: string;
+  child_progress?: {
+    progress_ref: string;
+    execution_phase: string;
+    completed_units?: number;
+    total_units?: number;
+    unit?: string;
+    updated_at: string;
+  }[];
+};
+
+export type TaskProgress = {
+  source_id: string;
+  task_id: string;
+  task_revision: number;
+  plan_revision: number;
+  visible_seq: number;
+  progress_cursor: string;
+  task_state: string;
+  adjusted: boolean;
+  paused: boolean;
+  pause_revision?: number;
+  waiting_reason?: string;
+  approval_id?: string;
+  task_updated_at: string;
+  plan_updated_at: string;
+  actual_cost_micro?: number;
+  completed_steps: number;
+  total_steps: number;
+  steps: TaskStep[];
+};
+
+export type Approval = {
+  id: string;
+  revision: number;
+  tool: string;
+  tool_version: string;
+  state: string;
+  amount_micro: number;
+  arguments: {a: number; b: number};
+  target: {task: string};
+  expires_at: string;
+};

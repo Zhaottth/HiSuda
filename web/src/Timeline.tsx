@@ -1,4 +1,5 @@
 import { useImperativeHandle, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { TaskBox } from "./components/TaskBox";
 import { Bookmark, BookmarkMinus, Copy, CopyPlus, Reply, SmilePlus } from "lucide-react";
 import { Actions, useChatActions, useCopy } from "./ChatActions";
 import { client, failure } from "./client";
@@ -62,6 +63,7 @@ export function Timeline({
   const [newer, setNewer] = useState(false);
   const { messages, room_id, last_read_seq, cursor } = snapshot;
 
+  const recentTasks = new Set(messages.flatMap(m => snapshot.tasks?.[m.id] ?? []).slice(-2));
   const actions = useChatActions();
   const { copy, feedback } = useCopy();
   const byId = new Map(messages.map((m) => [m.id, m]));
@@ -277,6 +279,11 @@ export function Timeline({
                     {message.state === "interrupted" && <small>已中断，已保留收到的内容</small>}
                   </div>
                 </article>
+                {!removed && snapshot.tasks?.[message.id] && (
+                  <TaskBox key={snapshot.tasks[message.id]} id={snapshot.tasks[message.id]} source={message.id}
+                    signal={signal} expired={expired}
+                    stream={recentTasks.has(snapshot.tasks[message.id])} />
+                )}
               </div>
             );
           })}

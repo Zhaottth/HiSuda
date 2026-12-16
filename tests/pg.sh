@@ -50,7 +50,7 @@ if [[ ${1:-} == rollback ]]; then
   echo "DDL rejected, no schema or applied version"
   exit 0
 fi
-if [[ ${1:-} =~ ^(previous|billing|identity|product|messages|frames|chat|predictions|waiting|reentry)$ ]]; then
+if [[ ${1:-} =~ ^(previous|billing|identity|product|messages|frames|chat|predictions|waiting|reentry|approvals)$ ]]; then
   case $1 in
     previous) ref=6b48f46; version=8 ;;
     billing) ref=cafc343; version=9 ;;
@@ -58,6 +58,7 @@ if [[ ${1:-} =~ ^(previous|billing|identity|product|messages|frames|chat|predict
     product) ref=5d4c660; version=11 ;;
     messages) ref=0718d27; version=12 ;;
     frames) ref=3a938cb; version=13 ;;
+    approvals) ref=965eb3c; version=22 ;;
     reentry) ref=35012e5; version=20 ;;
     waiting) ref=5b93c14; version=18 ;;
     predictions) ref=18b06e8; version=16 ;;

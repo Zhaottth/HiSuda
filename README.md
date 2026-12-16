@@ -527,3 +527,18 @@ WEB_SESSION=prediction bash tests/pg.sh chat go test -timeout=0 -v -count=1 -run
 T10.02 用 `bash tests/pg.sh waiting go test -race -v -count=1 -run '^TestT1002$' ./...` 复验最新输入、改要求及撤源。
 
 T10.03 用 `bash tests/pg.sh reentry go test -race -count=1 -v -run '^TestT1003$' ./...`。开发权限 task.approve 并配置 approval_seconds 时，GET `/api/approvals/{id}` 核实动作，POST `/api/approvals/{id}/decision` 提交 version=1、expected_revision、decision（approve、deny 或已到期时 renew）和原幂等键。
+
+### T10.04 · 任务框，UI_APPROVED
+
+沿用同一个私聊和受控执行授权。清单由原消息旁的“任务”展开。查看进度只取快照，直接在聊天中说出新要求，目标有歧义时可用原有的引用回复指明任务。按新要求重新确认未派发的计算。开发域受控用例的追加文本为“现在进度如何？核对新要求后用英文回复结果。”。这条合成用例只验证协议及真实执行边界，不能当作自由对话能力实证。普通账号不自动获得 task.plan、task.work 或计费授权。
+
+先在 Windows 运行 `npm --prefix web ci --offline --no-audit --no-fund` 与 `npm --prefix web run build`。WSL 使用同一工作树。各进程串行占用专库与 8000。
+
+```bash
+bash tests/pg.sh approvals go test -race -count=1 -v -run '^Test(T1004|Plan.*)$' ./...
+WEB_SESSION=tasks bash tests/pg.sh approvals go test -timeout=0 -v -count=1 -run '^TestT1004$' ./tests/live
+```
+
+第二条命令等待浏览器。按 T09.03 的 PowerShell 步骤使用该进程的 browser.json 和证书指纹，保持 WEB_REAL=0，筛选 `npm --prefix web run test:e2e -- --grep '@T10.04'`。完成后核实监听 PID，向对应 live.test 发 TERM，等待 Go 结算检查与专库清理。人工预览使用 WEB_SESSION=task-preview，不自动点击批准或停止。隔离的 10 分钟测试授权从建号后授予时计算。过期后按原命令启动新的隔离会话，禁止延长旧批准。
+
+GET `/api/tasks/{id}/progress` 的可选 Snapshot-Cursor 使用 progress_cursor，事件订阅用同一任务的 Last-Event-ID。消息流只发来源关联，任务流按自身序号推进。暂停、继续、停止均带当前任务版本，继续还要原暂停版本。Terry 于 2026-12-16 确认去掉独立追加按钮后的任务框。验收限所展示的界面，手机真机仍待验证。ChatGPT 私有站点仅回放脱敏测试记录。详见 [V2-08 工程报告](docs/reports/V2-08.md)。

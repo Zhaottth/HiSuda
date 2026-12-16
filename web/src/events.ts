@@ -1,5 +1,5 @@
 import { client, failure, RequestError } from "./client";
-import type { Message, Room, Snapshot } from "./types";
+import type { Message, Room, Snapshot, TaskProgress, Connection } from "./types";
 
 async function restore(room: string, signal: AbortSignal) {
   const page = await client.page(room, signal);
@@ -16,11 +16,12 @@ async function restore(room: string, signal: AbortSignal) {
     )
       throw new RequestError(410);
     page.messages.push(...more.messages);
+    if (more.tasks) page.tasks = { ...page.tasks, ...more.tasks };
   }
 }
 
 // Advance only after applying the complete, authorized projection.
-function apply(snapshot: Snapshot, record: string): Snapshot {
+function decode(snapshot: {visible_seq: number}, record: string) {
   const lines = record.split("\n");
   const field = (name: string) =>
     lines.find((l) => l.startsWith(name + ": "))?.slice(name.length + 2);
@@ -29,9 +30,23 @@ function apply(snapshot: Snapshot, record: string): Snapshot {
     data = field("data");
   if (!cursor || !data || !kind) throw new RequestError(410);
   const seq = Number(cursor.split(".", 1)[0]);
-  if (seq <= snapshot.visible_seq) return snapshot;
+  if (seq <= snapshot.visible_seq) return;
   if (seq !== snapshot.visible_seq + 1) throw new RequestError(410);
+  return { cursor, seq, kind, data };
+}
+
+function apply(snapshot: Snapshot, record: string): Snapshot {
+  const event = decode(snapshot, record);
+  if (!event) return snapshot;
+  const { cursor, seq, kind, data } = event;
   const next = { ...snapshot, cursor, visible_seq: seq };
+  if (kind === "task.link") {
+    const link = JSON.parse(data);
+    if (!link?.task_id || !snapshot.messages.some(m => m.id === link.source_id && m.state === "published"))
+      throw new RequestError(410);
+    next.tasks = {...snapshot.tasks, [link.source_id]: link.task_id};
+    return next;
+  }
   if (kind === "cursor") return next;
   const m: Message = JSON.parse(data);
   if (
@@ -64,8 +79,46 @@ export function subscribe(
   update: (state: Room) => void,
   expired: () => void,
 ) {
+  return follow(preview, signal => restore(room, signal),
+    (s, signal) => client.events(room, s.cursor, signal), apply, update, expired);
+}
+
+export const finished = (task: TaskProgress) =>
+  ["succeeded", "cancelled", "failed", "timed_out"].includes(task.task_state);
+
+type State<T> = {connection: Connection; snapshot?: T; error?: string};
+
+export function subscribeTask(
+  id: string, source: string, stream: boolean,
+  update: (state: State<TaskProgress>) => void, expired: () => void,
+) {
+  const verify = (task: TaskProgress) => {
+    if (task.task_id !== id || task.source_id !== source || !task.progress_cursor ||
+        task.steps.length !== task.total_steps || task.plan_revision < 1)
+      throw new RequestError(410);
+    return task;
+  };
+  return follow(!stream, async signal => verify(await client.progress(id, signal)),
+    (s, signal) => client.taskEvents(id, s.progress_cursor, signal),
+    (s, record) => {
+      const e = decode(s, record);
+      if (!e) return s;
+      if (e.kind !== "task.updated") throw new RequestError(410);
+      const next = verify({...JSON.parse(e.data), visible_seq: e.seq, progress_cursor: e.cursor});
+      if (next.task_revision < s.task_revision || next.plan_revision < s.plan_revision)
+        return {...s, visible_seq: e.seq, progress_cursor: e.cursor};
+      return next;
+    }, update, expired, finished);
+}
+
+function follow<T extends object>(
+  preview: boolean, load: (signal: AbortSignal) => Promise<T>,
+  open: (s: T, signal: AbortSignal) => Promise<Response>,
+  reduce: (s: T, record: string) => T, update: (state: State<T>) => void,
+  expired: () => void, complete?: (s: T) => boolean,
+) {
   const lifetime = new AbortController();
-  let snapshot: Snapshot | undefined;
+  let snapshot: T | undefined;
   let stream: AbortController;
   let timer: number | undefined;
   let delay = 400;
@@ -80,9 +133,10 @@ export function subscribe(
       watchdog = window.setTimeout(() => stream.abort(), 15000);
     };
     try {
-      snapshot ??= await restore(room, signal);
+      snapshot ??= await load(signal);
       signal.throwIfAborted();
       // A single live stream leaves connections available for login, writes and other tabs.
+      if (complete?.(snapshot)) return update({ connection: "preview", snapshot });
       if (preview) {
         update({ connection: "preview", snapshot });
         snapshot = undefined;
@@ -91,7 +145,7 @@ export function subscribe(
       }
       update({ connection: "loading", snapshot });
       arm();
-      const response = await client.events(room, snapshot.cursor, signal);
+      const response = await open(snapshot, signal);
       if (!response.body || !response.headers.get("content-type")?.startsWith("text/event-stream"))
         throw new RequestError(422);
       const reader = response.body
@@ -110,8 +164,9 @@ export function subscribe(
           const record = pending.slice(0, end);
           pending = pending.slice(end + 2);
           if (record.startsWith(":") || record.startsWith("retry:")) continue;
-          snapshot = apply(snapshot, record);
+          snapshot = reduce(snapshot, record);
           update({ connection: "live", snapshot });
+          if (complete?.(snapshot)) return;
         }
         if (pending.length > 256 * 1024) throw new RequestError(410);
         delay = 400;

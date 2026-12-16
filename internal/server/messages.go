@@ -138,7 +138,11 @@ func (q *replayWindow) add(e visibleEvent) bool {
 	q.latest = e.Seq
 	return true
 }
-func (c *customers) subscribe(w http.ResponseWriter, r *http.Request, token []byte, room string) {
+func (c *customers) subscribe(w http.ResponseWriter, r *http.Request, token []byte, room string, task bool) {
+	feed := "select app.room_feed($1,$2,$3)"
+	if task {
+		feed = "select app.task_feed($1,$2,$3)"
+	}
 	marker := r.Header.Get("Last-Event-ID")
 	query := r.URL.Query().Get("last_event_id")
 	if marker == "" {
@@ -191,7 +195,7 @@ func (c *customers) subscribe(w http.ResponseWriter, r *http.Request, token []by
 			Events []visibleEvent
 			High   int64
 		}
-		err := c.db.QueryRow(ctx, "select app.room_feed($1,$2,$3)", token, room, marker).Scan(&page)
+		err := c.db.QueryRow(ctx, feed, token, room, marker).Scan(&page)
 		if err != nil {
 			if !started {
 				failure(w, err)
@@ -327,4 +331,49 @@ func (c *customers) predictionStatus(w http.ResponseWriter, r *http.Request, tok
 		return
 	}
 	reply(w, 200, result)
+}
+
+func (c *customers) task(w http.ResponseWriter, r *http.Request, token []byte, parts []string) {
+	var data json.RawMessage
+	if r.Method == "GET" && (len(parts) == 3 || parts[3] == "progress") {
+		markers := r.Header.Values("Snapshot-Cursor")
+		if markers != nil && (len(parts) != 4 || len(markers) != 1 || markers[0] == "" || len(markers[0]) > 128) {
+			reject(w, 410, "cursor_expired")
+			return
+		}
+		if e := pgx.BeginTxFunc(r.Context(), c.db, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
+			// Validate an optional resume marker against the same audience and snapshot.
+			if markers != nil {
+				if _, err := tx.Exec(r.Context(), "select app.task_feed($1,$2,$3)", token, parts[2], markers[0]); err != nil {
+					return err
+				}
+			}
+			return tx.QueryRow(r.Context(), "select app.task_feed($1,$2,null)", token, parts[2]).Scan(&data)
+		}); e != nil {
+			failure(w, e)
+			return
+		}
+	} else if r.Method == "POST" && len(parts) == 4 && (parts[3] == "pause" || parts[3] == "resume" || parts[3] == "cancel") {
+		var in struct {
+			Version  int
+			Expected int64  `json:"expected_revision"`
+			Pause    *int64 `json:"pause_revision"`
+		}
+		if !decode(w, r, &in, "version", "expected_revision", "pause_revision?") {
+			return
+		}
+		if in.Version != 1 || in.Expected < 1 || (parts[3] == "resume") != (in.Pause != nil) {
+			reject(w, 422, "invalid_task_control")
+			return
+		}
+		if e := c.control.QueryRow(r.Context(), "select app.manage_task($1,$2,$3,$4,$5,$6)", token, parts[2], r.Header.Get("Idempotency-Key"), parts[3], in.Expected, in.Pause).Scan(&data); e != nil {
+			failure(w, e)
+			return
+		}
+		c.signalRoom(parts[2])
+	} else {
+		reject(w, 404, "not_found")
+		return
+	}
+	reply(w, 200, data)
 }
