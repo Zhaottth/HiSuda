@@ -542,3 +542,7 @@ WEB_SESSION=tasks bash tests/pg.sh approvals go test -timeout=0 -v -count=1 -run
 第二条命令等待浏览器。按 T09.03 的 PowerShell 步骤使用该进程的 browser.json 和证书指纹，保持 WEB_REAL=0，筛选 `npm --prefix web run test:e2e -- --grep '@T10.04'`。完成后核实监听 PID，向对应 live.test 发 TERM，等待 Go 结算检查与专库清理。人工预览使用 WEB_SESSION=task-preview，不自动点击批准或停止。隔离的 10 分钟测试授权从建号后授予时计算。过期后按原命令启动新的隔离会话，禁止延长旧批准。
 
 GET `/api/tasks/{id}/progress` 的可选 Snapshot-Cursor 使用 progress_cursor，事件订阅用同一任务的 Last-Event-ID。消息流只发来源关联，任务流按自身序号推进。暂停、继续、停止均带当前任务版本，继续还要原暂停版本。Terry 于 2026-12-16 确认去掉独立追加按钮后的任务框。验收限所展示的界面，手机真机仍待验证。ChatGPT 私有站点仅回放脱敏测试记录。详见 [V2-08 工程报告](docs/reports/V2-08.md)。
+
+## V2-09 上下文、短信与文件
+
+[工程交接和实证](docs/reports/V2-09.md)。已快进至 4b841c6。T13.01 在本地工作树进行，整小时联测与账单未验，保持 partial。T22.04#core_sms 缺短信服务与测试手机，未启用。
