@@ -525,3 +525,5 @@ WEB_SESSION=prediction bash tests/pg.sh chat go test -timeout=0 -v -count=1 -run
 详见 [分卡工程报告](docs/reports/V2-08.md)。T10.01 仅在隔离开发域，用显式授予 task.work 且绑定 work_hash 的合成目标和注入的异步工具服务，未给普通注册账号开通后台执行。按 V2-04 的 WSL 环境执行 `bash tests/pg.sh predictions go test -race -v -count=1 -run '^TestT1001$' ./...`。受控进程需要 Python 3，模型协议默认离线。
 
 T10.02 用 `bash tests/pg.sh waiting go test -race -v -count=1 -run '^TestT1002$' ./...` 复验最新输入、改要求及撤源。
+
+T10.03 用 `bash tests/pg.sh reentry go test -race -count=1 -v -run '^TestT1003$' ./...`。开发权限 task.approve 并配置 approval_seconds 时，GET `/api/approvals/{id}` 核实动作，POST `/api/approvals/{id}/decision` 提交 version=1、expected_revision、decision（approve、deny 或已到期时 renew）和原幂等键。

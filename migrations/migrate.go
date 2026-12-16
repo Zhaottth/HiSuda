@@ -37,6 +37,8 @@ var release = []struct{ file, artifact, schema string }{
 	{"00018_task_guard.sql", "08478da2af85bcfa9713dbca0961500b775fb4dbd95c090d9d2661bfd887287b", "5703c8f5ffefa5afa16570906def643fd52c72c4d8b3c0cad174974978e84a08"},
 	{"00019_task_reentry.sql", "42dc5cb678e869954dcc0c712e41574c137ba4682e89e0584fd061bbc9f275f7", "f0837b856038f3765aa25053e1968504d16f4d3b23f869129b69572a79e9b82e"},
 	{"00020_task_delivery.sql", "e648c3f956e57f436361f0c61f5cfb632caa6261abfcb01b601f1bb89933c68f", "1ef31c755c343b4fe1f2f872eb480e0a0f05908f71cb69f3832fb24724eef36a"},
+	{"00021_approvals.sql", "6f0c8e5cf8fee563eee06e527dec25cc9a2bcde492e9f82e045565082b772c0e", "0a45df161dd8f5fd26d55271fb41b87a64ef8ce3f6e8bc1ea84c3088c1616192"},
+	{"00022_permit_resume.sql", "a1f4d6675600a78a083b2e55f4e315456e3243a40b5f4f232f486861c26f9d78", "5b27ef48a2f3fabd8b7f6a6cd627333959214c7b3c9c9cb4489a85350f92f4cb"},
 }
 
 // Stable catalog properties only. No data, installation-specific OIDs or statistics.

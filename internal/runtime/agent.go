@@ -458,6 +458,9 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 			}
 		}()
 	}
+	if a.dm != nil && a.dm.ApprovedRequest != "" {
+		return nil, a.startWork(scope.Context(), ModelEnd{ModelReply: ModelReply{RequestID: a.dm.ApprovedRequest, Call: a.dm.ApprovedCall}})
+	}
 	var receipts []ModelEnd
 	var continuation string
 

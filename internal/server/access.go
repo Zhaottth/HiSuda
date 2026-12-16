@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -203,6 +204,31 @@ func (c *customers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if (len(parts) == 3 || len(parts) == 4) && parts[0] == "api" && uuid.MatchString(parts[2]) {
+		if parts[1] == "approvals" && (len(parts) == 3 && r.Method == "GET" || len(parts) == 4 && parts[3] == "decision" && r.Method == "POST") {
+			var answer any
+			var in struct {
+				Version  int
+				Expected int64 `json:"expected_revision"`
+				Decision string
+			}
+			if r.Method == "POST" {
+				if !decode(w, r, &in, "version", "expected_revision", "decision") {
+					return
+				}
+				if in.Version != 1 || in.Expected < 1 || (in.Decision != "approve" && in.Decision != "deny" && in.Decision != "renew") {
+					reject(w, 422, "invalid_decision")
+					return
+				}
+				answer = in.Decision
+			}
+			var result json.RawMessage
+			if e := c.control.QueryRow(ctx, "select app.decide_approval($1,$2,$3,$4,$5)", token, parts[2], r.Header.Get("Idempotency-Key"), in.Expected, answer).Scan(&result); e != nil {
+				failure(w, e)
+				return
+			}
+			reply(w, 200, result)
+			return
+		}
 		if parts[1] == "bots" && (len(parts) == 3 && r.Method == "PATCH" || len(parts) == 4 && parts[3] == "probe" && r.Method == "POST") {
 			c.command(w, r, token, parts)
 			return

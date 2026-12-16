@@ -193,6 +193,10 @@ func (s *historyStore) transition(ctx context.Context, x *attempt, state string,
 			if e := tx.Commit(ctx); e != nil {
 				return dbFailure("attention_commit", e)
 			}
+			if x.generation == -2 {
+				s.yielded = true
+				return errApproval
+			}
 			return errAttention
 		}
 		if err == nil && x.generation == 0 {
@@ -270,18 +274,20 @@ func (s *historyStore) startModel(ctx context.Context, req *ModelRequest) (attem
 // A DM never loads the personal Main into the model projection. The committed
 // input is the entire permitted source set in this first customer boundary.
 type dmManifest struct {
-	Work, Resume bool
-	Target       string
-	Context      string
-	host         *DMs
-	Act          bool
-	Prompt       string
-	frames       bool
-	Body         string
-	Read         string `json:"read_scope"`
-	Audience     string `json:"audience_scope"`
-	Release      string `json:"release_manifest"`
-	Source       struct {
+	ApprovedCall    ToolCall `json:"approved_call"`
+	ApprovedRequest string   `json:"approved_request"`
+	Work, Resume    bool
+	Target          string
+	Context         string
+	host            *DMs
+	Act             bool
+	Prompt          string
+	frames          bool
+	Body            string
+	Read            string `json:"read_scope"`
+	Audience        string `json:"audience_scope"`
+	Release         string `json:"release_manifest"`
+	Source          struct {
 		ID                     string `json:"source"`
 		Session, Account, Room string
 	} `json:"request_source_manifest"`
@@ -388,6 +394,7 @@ func (d *DMs) Predict(ctx context.Context) error {
 	return errors.Join(checkErr, d.finishPrediction(spec.RunID, worker, proof, question, reason))
 }
 
+var errApproval = errors.New("task_waiting_for_approval")
 var errAttention = errors.New("task_waiting_for_attention")
 
 // StartMultiply is installed only by an isolated execution host. A receipt
@@ -412,6 +419,24 @@ func (a *AgentState) startWork(ctx context.Context, end ModelEnd) error {
 	x, err := s.prepare(ctx, end.RequestID, c.ID, map[string]any{"call": c, "name": c.Name, "version": a.tool.spec.Version})
 	if err != nil {
 		return err
+	}
+	if a.dm.ApprovedRequest != "" {
+		var status string
+		s.mu.Lock()
+		e := s.pool.QueryRow(ctx, "select run.authorize_effect($1,$2,$3,$4,$5)", s.run, s.worker, s.generation, x.op, x.rev).Scan(&status)
+		if e == nil && status == "waiting" {
+			s.yielded = true
+		}
+		s.mu.Unlock()
+		if e != nil {
+			return dbFailure("approval_consume", e)
+		}
+		if status == "waiting" {
+			return errApproval
+		}
+		if status != "consumed" && status != "reused" {
+			return errors.New("invalid_permit_state")
+		}
 	}
 	if err = s.transition(ctx, &x, "dispatching", nil, nil); err != nil {
 		if err == errAttention {

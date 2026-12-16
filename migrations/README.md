@@ -53,3 +53,5 @@ V2-06 最终 schema 11。previous、billing、identity 三种模式分别从 6b4
 V2-08 版本 17、18。沿用基线 run.tasks、runs.task_id 及复合约束，补事件与 Effect 的任务外键、唯一工作项、回调核验、等待、计步与求助。升级模式 predictions 从 18b06e8 的版本 16 起。仅隔离开发库。
 
 19、20 受审变更与交付复验。waiting 从 5b93c14 的 18 起。
+
+21、22 引入一次审批与受限许可恢复，reentry 从 35012e5 的 20 起。
