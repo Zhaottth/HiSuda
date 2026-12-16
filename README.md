@@ -519,3 +519,7 @@ WEB_SESSION=prediction bash tests/pg.sh chat go test -timeout=0 -v -count=1 -run
 ```
 
 第二条命令等待浏览器。使用上节 PowerShell 步骤，把筛选项换成 `--grep '@T09.04'`，保持 WEB_REAL 为 0，清除 PREDICTION_LIVE。测试账号登录、PG、授权、Web 和 TLS 均真实，模型由受控协议提供。浏览器结束后，仍按上节流程停止对应的 live.test，并核对 Go 进程退出码。没有取得真实手机和真实自然候选的成功证据前，保持整卡 partial。
+
+## V2-08 · 持久任务
+
+详见 [分卡工程报告](docs/reports/V2-08.md)。T10.01 仅在隔离开发域，用显式授予 task.work 且绑定 work_hash 的合成目标和注入的异步工具服务，未给普通注册账号开通后台执行。按 V2-04 的 WSL 环境执行 `bash tests/pg.sh predictions go test -race -v -count=1 -run '^TestT1001$' ./...`。受控进程需要 Python 3，模型协议默认离线。

@@ -27,20 +27,21 @@ type DevConfig struct {
 	Database *Database `toml:"database"`
 }
 type Database struct {
-	policy      Dispatch
-	DevBot      string `toml:"dev_bot"`
-	Environment string `toml:"environment"`
-	Migration   string `toml:"migration"`
-	App         string `toml:"app"`
-	Run         string `toml:"run"`
-	Port        uint16 `toml:"port"`
-	Apps        int32  `toml:"app_limit"`
-	Runs        int32  `toml:"run_limit"`
-	Total       int32  `toml:"total_limit"`
-	Connect     int    `toml:"connect_seconds"`
-	Statement   int    `toml:"statement_seconds"`
-	Lock        int    `toml:"lock_seconds"`
-	Transaction int    `toml:"transaction_seconds"`
+	AsyncMultiply StartMultiply `toml:"-"`
+	policy        Dispatch
+	DevBot        string `toml:"dev_bot"`
+	Environment   string `toml:"environment"`
+	Migration     string `toml:"migration"`
+	App           string `toml:"app"`
+	Run           string `toml:"run"`
+	Port          uint16 `toml:"port"`
+	Apps          int32  `toml:"app_limit"`
+	Runs          int32  `toml:"run_limit"`
+	Total         int32  `toml:"total_limit"`
+	Connect       int    `toml:"connect_seconds"`
+	Statement     int    `toml:"statement_seconds"`
+	Lock          int    `toml:"lock_seconds"`
+	Transaction   int    `toml:"transaction_seconds"`
 }
 
 func ReadDevConfig(path string) (DevConfig, error) {
@@ -141,6 +142,7 @@ type historyStore struct {
 	mu                sync.Mutex
 	epoch, revision   int64
 	failed            bool
+	yielded           bool
 }
 
 var errInputReplay = errors.New("input_replayed")
@@ -332,12 +334,14 @@ func (s *historyStore) load(ctx context.Context, a *AgentState) error {
 // DMs owns the bounded runtime pool in the customer process. Picking and
 // admission are distinct transactions. No HTTP caller selects an event.
 type DMs struct {
-	signalRoom func(string)
-	pool       *pgxpool.Pool
-	model      ModelInterface
-	policy     Dispatch
-	account    string
-	frames     bool
+	startMultiply StartMultiply
+	callbacks     sync.WaitGroup
+	signalRoom    func(string)
+	pool          *pgxpool.Pool
+	model         ModelInterface
+	policy        Dispatch
+	account       string
+	frames        bool
 }
 
 func OpenDMs(ctx context.Context, d *Database, model ModelInterface, frames bool, signalRoom func(string)) (*DMs, error) {
@@ -357,11 +361,14 @@ func OpenDMs(ctx context.Context, d *Database, model ModelInterface, frames bool
 		p.Close()
 		return nil, dbFailure("dm_connection", err)
 	}
-	return &DMs{signalRoom, p, model, d.policy, DevAccount(key), frames}, nil
+	return &DMs{signalRoom: signalRoom, pool: p, model: model, policy: d.policy, account: DevAccount(key), frames: frames, startMultiply: d.AsyncMultiply}, nil
 }
-func (d *DMs) Close()          { d.pool.Close() }
+func (d *DMs) Close()          { d.callbacks.Wait(); d.pool.Close() }
 func (d *DMs) Account() string { return d.account }
 func (d *DMs) Process(ctx context.Context) error {
+	if _, err := d.pool.Exec(ctx, "select run.check_tasks()"); err != nil {
+		return dbFailure("task_check", err)
+	}
 	s := &historyStore{pool: d.pool, worker: newID(), policy: d.policy}
 	var event *string
 	var generation int64
@@ -390,9 +397,17 @@ func (d *DMs) Process(ctx context.Context) error {
 	// without re-submitting it through the developer queue.
 	s.notify = func() { d.signalRoom(m.Source.Room) }
 	defer s.notify()
-	m.frames = d.frames
+	m.frames = d.frames && !m.Work && !m.Resume
+	m.host = d
 	a.store, a.dm, a.inputKey = s, &m, m.Source.ID
 	a.tool, a.toolsEnabled = registerSendMessage(m.Audience), true
+	if m.Work {
+		if d.startMultiply == nil {
+			return errors.Join(errors.New("async_tool_unavailable"), s.end("failed"))
+		}
+		a.tool = registerMultiply()
+		a.tool.spec.Async, a.tool.spec.Yield = true, true
+	}
 	_, err = a.RunAgent(ctx, m.Body, TurnContext{}, nil)
 	return errors.Join(err, s.end("interrupted"))
 }

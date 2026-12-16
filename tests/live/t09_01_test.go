@@ -16,7 +16,7 @@ import (
 	"github.com/Zhaottth/HiSuda/internal/runtime"
 )
 
-func dmClient(t *testing.T, model runtime.ModelInterface, mode string) client {
+func dmClient(t *testing.T, model runtime.ModelInterface, mode string, configure ...func(*runtime.Database)) client {
 	t.Helper()
 	if os.Getenv("HISUDA_TEST_DIR") == "" {
 		t.Skip("requires tests/pg.sh")
@@ -32,12 +32,15 @@ func dmClient(t *testing.T, model runtime.ModelInterface, mode string) client {
 	ca, cert, key := testTLS(t, t.TempDir())
 	t.Setenv("HISUDA_TLS_CERT", cert)
 	t.Setenv("HISUDA_TLS_KEY", key)
-	if os.Getenv("HISUDA_LIVE") != "T09.03" && os.Getenv("HISUDA_LIVE") != "T09.04" {
+	if os.Getenv("HISUDA_LIVE") != "T09.03" && os.Getenv("HISUDA_LIVE") != "T09.04" && os.Getenv("HISUDA_LIVE") != "T10.01" {
 		t.Setenv(runtime.DevKey, random())
 	}
 	t.Setenv("HISUDA_DM_MODE", mode)
 	cfg, err := runtime.ReadDevConfig("../../deploy/dev.toml")
 	check(t, err)
+	for _, f := range configure {
+		f(cfg.Database)
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(ctx, cfg, model, io.Discard) }()

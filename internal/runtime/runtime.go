@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"slices"
 	"strings"
 	"time"
@@ -60,7 +61,10 @@ func (s *historyStore) end(action string) error {
 	if s.run == "" {
 		return nil
 	}
-	err := s.step(action)
+	var err error
+	if !s.yielded {
+		err = s.step(action)
+	}
 	s.run = ""
 	s.control.Lock()
 	s.active = ""
@@ -86,6 +90,10 @@ func (s *historyStore) watch(scope *CancellationScope) func() {
 				return
 			case <-tick.C:
 				s.mu.Lock()
+				if s.yielded {
+					s.mu.Unlock()
+					return
+				}
 				err := s.step("renew")
 				if err != nil {
 					s.failed = true
@@ -181,6 +189,12 @@ func (s *historyStore) transition(ctx context.Context, x *attempt, state string,
 	defer tx.Rollback(context.Background())
 	if state == "dispatching" {
 		err = tx.QueryRow(ctx, "select run.begin_attempt($1,$2,$3,$4,$5,$6)", s.run, s.worker, s.generation, x.op, x.rev, s.policy).Scan(&x.generation)
+		if err == nil && x.generation < 0 {
+			if e := tx.Commit(ctx); e != nil {
+				return dbFailure("attention_commit", e)
+			}
+			return errAttention
+		}
 		if err == nil && x.generation == 0 {
 			return errModelQueue
 		}
@@ -256,14 +270,17 @@ func (s *historyStore) startModel(ctx context.Context, req *ModelRequest) (attem
 // A DM never loads the personal Main into the model projection. The committed
 // input is the entire permitted source set in this first customer boundary.
 type dmManifest struct {
-	Act      bool
-	Prompt   string
-	frames   bool
-	Body     string
-	Read     string `json:"read_scope"`
-	Audience string `json:"audience_scope"`
-	Release  string `json:"release_manifest"`
-	Source   struct {
+	Work, Resume bool
+	Context      string
+	host         *DMs
+	Act          bool
+	Prompt       string
+	frames       bool
+	Body         string
+	Read         string `json:"read_scope"`
+	Audience     string `json:"audience_scope"`
+	Release      string `json:"release_manifest"`
+	Source       struct {
 		ID                     string `json:"source"`
 		Session, Account, Room string
 	} `json:"request_source_manifest"`
@@ -271,7 +288,7 @@ type dmManifest struct {
 
 func (m *dmManifest) project(spec *ModelSpec, history []Entry, tool ToolSpec) error {
 	if len(history) != 1 || history[0].InputID != m.Source.ID || history[0].Message != (Message{Role: "user", Content: m.Body}) ||
-		spec.Account != m.Source.Account || m.Audience == "" || m.Read == "" || m.Release == "" || tool != registerSendMessage(m.Audience).spec {
+		spec.Account != m.Source.Account || m.Audience == "" || m.Read == "" || m.Release == "" || (!m.Work && tool != registerSendMessage(m.Audience).spec || m.Work && (!tool.Async || tool.Name != "multiply_integers")) {
 		return errors.New("dm_source_mismatch")
 	}
 	spec.Purpose = "dm.reply"
@@ -282,6 +299,15 @@ func (m *dmManifest) project(spec *ModelSpec, history []Entry, tool ToolSpec) er
 	spec.InputIDs = []string{m.Source.ID}
 	spec.Messages = []Message{history[0].Message}
 	spec.ToolSpecs = []ToolSpec{tool}
+	if m.Work {
+		spec.OutputMode = "task_act"
+	}
+	if m.Resume {
+		if m.Context == "" {
+			return errors.New("missing_task_observation")
+		}
+		spec.Messages = append(spec.Messages, Message{Role: "user", Content: m.Context})
+	}
 	if m.frames {
 		if m.Prompt == "" {
 			return errors.New("missing_frame_protocol")
@@ -359,4 +385,85 @@ func (d *DMs) Predict(ctx context.Context) error {
 	proof := map[string]any{"schema_version": 1, "provider": answer.ProviderRequestID, "request": spec.RequestID,
 		"usage": answer.Usage, "reason": reason}
 	return errors.Join(checkErr, d.finishPrediction(spec.RunID, worker, proof, question, reason))
+}
+
+var errAttention = errors.New("task_waiting_for_attention")
+
+// StartMultiply is installed only by an isolated execution host. A receipt
+// channel is bound to a single accepted process, never to the HTTP observer.
+type StartMultiply func(context.Context, int64, int64) (ProcessHandle, error)
+type ProcessHandle struct {
+	ID, LogRef string
+	Done       <-chan ProcessResult
+}
+type ProcessResult struct {
+	State   string
+	Product *int64
+}
+
+func (a *AgentState) startWork(ctx context.Context, end ModelEnd) error {
+	s, c := a.store, end.Call
+	args, ok := decodeFactors(c.Arguments)
+	if !ok || c.Name != a.tool.spec.Name {
+		return errors.Join(errors.New("invalid_task_call"), s.record(fact{Kind: "tool_result", Request: end.RequestID, Call: c.ID,
+			Message: &Message{Role: "tool", ToolCallID: c.ID, Content: `{"status":"Denied","code":"invalid_arguments"}`}}))
+	}
+	x, err := s.prepare(ctx, end.RequestID, c.ID, map[string]any{"call": c, "name": c.Name, "version": a.tool.spec.Version})
+	if err != nil {
+		return err
+	}
+	if err = s.transition(ctx, &x, "dispatching", nil, nil); err != nil {
+		if err == errAttention {
+			if e := s.record(fact{Kind: "tool_result", Request: end.RequestID, Call: c.ID, Message: &Message{Role: "tool", ToolCallID: c.ID, Content: `{"status":"Denied","code":"task_waiting","executed":false}`}}); e != nil {
+				return e
+			}
+		}
+		return err
+	}
+	host := a.dm.host
+	handle, err := host.startMultiply(ctx, args.A, args.B)
+	if err != nil || handle.ID == "" || handle.LogRef == "" || handle.Done == nil {
+		f := fact{Kind: "tool_result", Request: end.RequestID, Call: c.ID, Message: &Message{Role: "tool", ToolCallID: c.ID, Content: `{"status":"Unknown","code":"acceptance_unconfirmed"}`}}
+		return errors.Join(errors.New("task_acceptance_unknown"), s.receipt(&x, "unknown", map[string]any{"reason": "acceptance_unconfirmed"}, &f))
+	}
+	var eid string
+	if err = s.pool.QueryRow(ctx, "select run.bind_handle($1,$2,$3,$4,$5,$6,$7)", s.run, s.worker, s.generation, x.op, x.generation, handle.ID, handle.LogRef).Scan(&eid); err != nil {
+		return dbFailure("bind_task_handle", err)
+	}
+	complete := func(result ProcessResult) error {
+		if result.State == "" {
+			result.State = "unknown"
+		}
+		timeout, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if _, e := s.pool.Exec(timeout, "select run.complete_task($1,$2,$3,$4,$5,$6)", eid, s.worker, x.generation, handle.ID, result.State, result.Product); e != nil {
+			return dbFailure("observe_task", e)
+		}
+		return nil
+	}
+	select {
+	case result := <-handle.Done:
+		if e := complete(result); e != nil {
+			return e
+		}
+	default:
+		host.callbacks.Go(func() {
+			select {
+			case result := <-handle.Done:
+				if e := complete(result); e != nil {
+					log.Printf("task callback %s: %v", eid, e)
+				}
+			case <-time.After(50 * time.Second):
+				// The database check deadline remains authoritative after restart.
+				log.Printf("task callback %s: verification_required", eid)
+			}
+		})
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, e := s.pool.Exec(ctx, "select run.wait_task($1,$2,$3,$4)", s.run, s.worker, s.generation, eid); e != nil {
+		return dbFailure("wait_task", e)
+	}
+	s.yielded = true
+	return nil
 }

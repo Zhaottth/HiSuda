@@ -49,3 +49,5 @@ V2-06 最终 schema 11。previous、billing、identity 三种模式分别从 6b4
 `00016_composer_predictions.sql` 将建议与可选统计偏好存于 app.tenant_members，按当前登录与编辑器绑定摘要读取 app.composer_predictions。唯一键限制本人原始提问，部分唯一索引限制每人一条 pending。准备、派发、读取时重验最近的公开问答、消息修订和授权。候选仅在 ready 期间可读，取消和过期清空正文。保留关联请求、费用与撤销证据。
 
 维护执行复用 run.pick、模型 Effect、原预留与结算。它不持有会话写者或 BotLease，不能触发前台历史写入。单独核对预测子预算及每周余量，未确认用量保留 disputed。按上级 README 用 bash tests/pg.sh chat 从 485fe37 的 15 升级，省略 chat 即空库安装。只在隔离 PG18 上验证。回退使用匹配应用和库版本的全新测试环境，保留旧迁移及既有回执。
+
+V2-08 版本 17、18。沿用基线 run.tasks、runs.task_id 及复合约束，补事件与 Effect 的任务外键、唯一工作项、回调核验、等待、计步与求助。升级模式 predictions 从 18b06e8 的版本 16 起。仅隔离开发库。

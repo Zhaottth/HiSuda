@@ -449,7 +449,7 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 			if failure != nil {
 				action = "interrupted"
 			}
-			if failure == errModelQueue {
+			if failure == errModelQueue || failure == errAttention {
 				action = "yielded"
 				a.needsResume = true
 			}
@@ -671,6 +671,9 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 			if a.dm != nil {
 				if err := scope.Err(); err != nil {
 					return receipts, err
+				}
+				if a.dm.Work {
+					return receipts, a.startWork(scope.Context(), end)
 				}
 				return receipts, a.sendMessage(scope.Context(), end)
 			}
