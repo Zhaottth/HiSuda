@@ -1,6 +1,6 @@
 # hisuda
 
-> **当前交付进度**：`V2-01`（T00.01–T02.01）`pass` · `V2-02`（T03.01–T04.02）`pass` · `V2-03`（T05.01–T05.03）`pass` · [V2-04](#v2-04-数据库与持久历史)（T06.01–03）`pass` · [V2-05](#v2-05-租约调度与恢复)（T07.01–04）开发域 `pass` · [V2-06](#v2-06-产品入口预算与身份)（T08.01、02、04、05）开发域 `pass` · **V2-07 进行中**（T09.01–03 已通过隔离开发域验收，T09.04 待验）。请勿从零重做已通过批次，详见 [AGENTS.md](AGENTS.md) 与下方各批记录。
+> **当前交付进度**：`V2-01`（T00.01–T02.01）`pass` · `V2-02`（T03.01–T04.02）`pass` · `V2-03`（T05.01–T05.03）`pass` · [V2-04](#v2-04-数据库与持久历史)（T06.01–03）`pass` · [V2-05](#v2-05-租约调度与恢复)（T07.01–04）开发域 `pass` · [V2-06](#v2-06-产品入口预算与身份)（T08.01、02、04、05）开发域 `pass` · **V2-07 验收 partial**（T09.01–03 已通过隔离开发域验收，T09.04 已实现，实调未获得候选，真机待验）。请勿从零重做已通过批次，详见 [AGENTS.md](AGENTS.md) 与下方各批记录。
 
 仅供本地开发。唯一命令入口是 `cmd/hisuda`。在仓库根目录用 PowerShell 运行，锁定本机 Go 1.27.5，不隐式下载工具链。
 
@@ -472,7 +472,7 @@ T09.02 从 Goose 13 可显式设 HISUDA_DM_MODE=publish_frames，默认仍关闭
 - 手机底栏四个入口为聊天、自定义、资料空间、设置。桌面从左下角设置进入自定义。会话列表右键或长按可移至分组，首次实际分配后才显示组标题和未分组。主搭档保留唯一主位。聊天样式保持 2026-12-16 定稿，桌面和手机图在本地蓝图第 12 册的 `#chat-baseline`。
 - 从「自定义 → 项目」新建项目，选择图标，移入现有聊天，点行打开原私聊。删除项目需确认，聊天退回未分组，保留消息和资料空间中的文件。项目置顶只影响项目列表。分组、项目和资料仅在本页使用，刷新或退出后清空。主搭档、头像和动效是账号偏好。
 - 项目下的「数据源 → 添加数据源」支持照片、文本、从资料空间多选，或从系统文件选择器选设备和已挂载的云盘文件。资料空间共 24 份，UTF-8 TXT、CSV、MD 上限 32 KiB，JPG、PNG、WebP 上限 4 MiB 及 1200 万像素，聊天草稿仍为 1 KiB。项目只引用同一份资料，不自动上传、外发或交给模型。未接入第三方账户直连、协作共享或跨端存储。传话往来与逐通复盘见本地分册 `#peer-relay`、`#call-review`，分别按 T12、T19 验证。
-- 客户 HTTPS 服务设置 HISUDA_WEB_ROOT 为本次构建的 web/dist 绝对路径。只提供首页和受限静态资源，不监听额外端口。页面经同源登录，GET /api/account 读成员偏好，PATCH 同路径传 version=1、expected_revision 和 primary_bot_id 或 reduce_motion 其中一项。PATCH /api/bots/{id}/avatar 传 version=1、expected_revision、style 和 photo。photo 必须为标准 Base64 的 192 像素正方形 JPEG，空字符串显式重置。GET /api/bots/{id}/avatar/{digest} 只读当前授权版本。写操作带 Origin 及 Idempotency-Key。
+- 客户 HTTPS 服务设置 HISUDA_WEB_ROOT 为本次构建的 web/dist 绝对路径。只提供首页和受限静态资源，不监听额外端口。页面经同源登录，GET /api/account 读成员偏好，PATCH 同路径传 version=1、expected_revision 和 primary_bot_id、reduce_motion、composer_prediction_enabled、composer_feedback_enabled 其中一项。PATCH /api/bots/{id}/avatar 传 version=1、expected_revision、style 和 photo。photo 必须为标准 Base64 的 192 像素正方形 JPEG，空字符串显式重置。GET /api/bots/{id}/avatar/{digest} 只读当前授权版本。写操作带 Origin 及 Idempotency-Key。
 - 发消息可加同房间 reply_to_id。快照每页 64 条，后续页成对传 Snapshot-Cursor 与 After-Seq。水位变化时重新取快照。断线只恢复订阅。不要跨用户保存正文、草稿或临时登录信息。
 - 在 Windows 仓库根目录安装及构建。WSL 按 V2-04 预置 Go、PG18 和动态库路径，确保 8000 及 57362 空闲。使用已安装的 Chrome。以下仅供合成数据和受控协议验证，不启用真实模型。
 
@@ -504,3 +504,18 @@ try {
 ```
 
 用例结束后核实 Browser ready 的 PID。在 WSL 中只向该 live.test 发送 TERM，让它核对消息及结算数量后退出，待 pg.sh 验证漂移、清理专库。人工预览改用 WEB_SESSION=preview，只使用该模式专属的临时登录，禁止借此追加付费请求。预览保留读取和资料编辑，发送时按当前授权拒绝并保留文本。不要在普通浏览器忽略证书告警。
+
+### T09.04 · 下一句建议
+
+在「设置 → 聊天」中可以分别开关「下一句建议」与「建议使用统计」。两者初始都关闭。在已获授权的本人私聊里，收到本轮正式答复后，空白输入框最多出现一个追问。电脑按 Tab 或点击「Tab 接受」，手机点输入框上方的短问题。接受仅填入草稿，按原发送键才发送。Esc、×、输入、离开末条或切换会话会丢弃未接受的建议。对方无回复、建议为空、超时或预算不足时，仍可照常聊天。
+
+只在隔离 hisuda_test 中按 grantPrediction 为已具有私聊许可的测试主体加授 composer.predict、composer-v1 与预测子限额。一般账号和只读预览没有该许可。真实请求须有独立授权。本批四次已用完，两次主答结算，两次预测费用待核。详见 [实测与设备限制](docs/reports/V2-07.md#t0904-实调与费用)。
+
+**非付费验证**在构建 Web 后按上节配置 WSL 路径。每次只运行一个专库或 HTTPS 测试。
+
+```bash
+bash tests/pg.sh chat go test -race -count=1 -v -run '^Test(T0904|PredictionText)$' ./...
+WEB_SESSION=prediction bash tests/pg.sh chat go test -timeout=0 -v -count=1 -run '^TestT0904$' ./tests/live
+```
+
+第二条命令等待浏览器。使用上节 PowerShell 步骤，把筛选项换成 `--grep '@T09.04'`，保持 WEB_REAL 为 0，清除 PREDICTION_LIVE。测试账号登录、PG、授权、Web 和 TLS 均真实，模型由受控协议提供。浏览器结束后，仍按上节流程停止对应的 live.test，并核对 Go 进程退出码。没有取得真实手机和真实自然候选的成功证据前，保持整卡 partial。

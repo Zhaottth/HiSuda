@@ -1,4 +1,4 @@
-import type { Bot, Snapshot, Preferences } from "./types";
+import type { Bot, Snapshot, Preferences, Prediction, PredictionEvent, CancelReason } from "./types";
 
 const errors: Record<number, string> = {
   401: "登录已失效，请重新登录。",
@@ -73,9 +73,17 @@ export const client = {
   account: (signal: AbortSignal) => json<Preferences>("/account", signal),
   preferences: (
     expected_revision: number,
-    changes: Partial<Pick<Preferences, "reduce_motion" | "primary_bot_id">>,
+    changes: Partial<Pick<Preferences, "reduce_motion" | "primary_bot_id" | "composer_prediction_enabled" | "composer_feedback_enabled">>,
     signal: AbortSignal,
   ) => json<Preferences>("/account", signal, { expected_revision, ...changes }, undefined, "PATCH"),
+  predict: (room: string, answer_message_id: string, answer_revision: number, editor_nonce: string, signal: AbortSignal) =>
+    json<Prediction>(roomPath(room) + "/composer-predictions", signal, { answer_message_id, answer_revision, editor_nonce }),
+  prediction: (id: string, nonce: string, signal: AbortSignal) =>
+    json<Prediction>("/composer-predictions/" + encodeURIComponent(id), signal, undefined, undefined, "GET", { "Editor-Nonce": nonce }),
+  predictionEvent: (id: string, nonce: string, signal: AbortSignal, event: PredictionEvent) =>
+    json("/composer-predictions/" + encodeURIComponent(id) + "/feedback", signal, { event }, undefined, "POST", { "Editor-Nonce": nonce }),
+  cancelPrediction: (id: string, nonce: string, signal: AbortSignal, reason: CancelReason) =>
+    json("/composer-predictions/" + encodeURIComponent(id) + "/cancel", signal, { reason }, undefined, "POST", { "Editor-Nonce": nonce }),
   async login(email: string, password: string, signal: AbortSignal) {
     const purpose = "login";
     const { challenge } = await json<{ challenge: string }>("/auth/challenges", signal, {

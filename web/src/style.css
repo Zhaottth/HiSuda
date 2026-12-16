@@ -2746,3 +2746,54 @@ dialog:has(.edit-look) {
     width: min(282px, calc(100vw - 20px));
   }
 }
+
+.thread .composer textarea[data-suggestion]::placeholder {
+  color: var(--mut);
+  opacity: 1;
+}
+.suggestion {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  margin-block-end: 6px;
+  align-items: center;
+  border-radius: 18px;
+  background: var(--chat-surface);
+  border: 1px solid var(--chat-edge);
+  box-shadow: 0 2px 8px rgb(15 23 42 / 6%);
+  touch-action: pan-y;
+}
+.suggestion button, .accept-tab, .dismiss-tab {
+  color: var(--mut);
+  min-height: 44px;
+  min-width: 44px;
+  background: transparent;
+  border: 0;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.suggestion button:first-child {
+  padding: 6px 4px 6px 14px;
+  text-align: start;
+  color: var(--ink);
+  font-size: max(16px, 1rem);
+  overflow-wrap: anywhere;
+}
+.suggestion button:last-child, .dismiss-tab {
+  display: grid;
+  place-items: center;
+}
+.accept-tab {
+  white-space: nowrap;
+  flex-shrink: 0;
+  padding: 0 6px;
+  font-size: .85rem;
+}
+.accept-tab:hover, .dismiss-tab:hover, .suggestion button:hover { color: var(--bot-hue); }
+.prediction-alert {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}

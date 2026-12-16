@@ -48,13 +48,14 @@ function Info({ icon: Icon, name, description, color }: {
 }
 
 export function Personal({
-  custom, mobile, close, appearance, motion, theme, onCustom, projects, refresh, logout, error,
+  custom, mobile, close, appearance, motion, prediction, theme, onCustom, projects, refresh, logout, error,
 }: {
   custom: boolean;
   mobile: boolean;
   close: () => void;
   appearance?: ReactNode;
   motion: ReactNode;
+  prediction: ReactNode;
   theme: ReactNode;
   onCustom: () => void;
   projects: () => void;
@@ -102,6 +103,7 @@ export function Personal({
           <section>
             <button onClick={onCustom}><Palette /><span>自定义<small>项目、搭档外观、记忆与定时任务</small></span><ChevronRight /></button>
           </section>
+          {prediction}
           <section>
             <div><Paintbrush /><span>外观</span>{theme}</div>
             {motion}

@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/mail"
 	"strings"
@@ -95,22 +94,37 @@ func (c *customers) preferences(w http.ResponseWriter, r *http.Request, token []
 		Expected int64   `json:"expected_revision"`
 		Target   *string `json:"primary_bot_id"`
 		Reduced  *bool   `json:"reduce_motion"`
+		Predict  *bool   `json:"composer_prediction_enabled"`
+		Feedback *bool   `json:"composer_feedback_enabled"`
 	}
 	var key any
 	if r.Method == "PATCH" {
-		if !decode(w, r, &in, "version", "expected_revision", "primary_bot_id?", "reduce_motion?") {
+		if !decode(w, r, &in, "version", "expected_revision", "primary_bot_id?", "reduce_motion?", "composer_prediction_enabled?", "composer_feedback_enabled?") {
 			return
 		}
-		if in.Version != 1 || in.Expected < 1 || (in.Target == nil) == (in.Reduced == nil) || in.Target != nil && !uuid.MatchString(*in.Target) {
+		fields := 0
+		for _, present := range []bool{in.Target != nil, in.Reduced != nil, in.Predict != nil, in.Feedback != nil} {
+			if present {
+				fields++
+			}
+		}
+		if (in.Predict != nil && *in.Predict || in.Feedback != nil && *in.Feedback) && c.dm == nil {
+			reject(w, 403, "prediction_unavailable")
+			return
+		}
+		if in.Version != 1 || in.Expected < 1 || fields != 1 || in.Target != nil && !uuid.MatchString(*in.Target) {
 			reject(w, 422, "invalid_preference")
 			return
 		}
 		key = r.Header.Get("Idempotency-Key")
 	}
-	var result json.RawMessage
-	if err := c.db.QueryRow(r.Context(), "select app.preferences($1,$2,$3,$4,$5)", token, key, in.Expected, in.Target, in.Reduced).Scan(&result); err != nil {
+	var result map[string]any
+	if err := c.db.QueryRow(r.Context(), "select app.preferences($1,$2,$3,$4,$5,$6,$7)", token, key, in.Expected, in.Target, in.Reduced, in.Predict, in.Feedback).Scan(&result); err != nil {
 		failure(w, err)
 		return
+	}
+	if c.dm == nil {
+		result["composer_available"] = false
 	}
 	reply(w, 200, result)
 }

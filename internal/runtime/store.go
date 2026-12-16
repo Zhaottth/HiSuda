@@ -396,3 +396,48 @@ func (d *DMs) Process(ctx context.Context) error {
 	_, err = a.RunAgent(ctx, m.Body, TurnContext{}, nil)
 	return errors.Join(err, s.end("interrupted"))
 }
+
+func (d *DMs) takePrediction(ctx context.Context, worker string) (*ModelRequest, error) {
+	var ev *string
+	var gen int64
+	var reason string
+	err := d.pool.QueryRow(ctx, `select event_id::text,generation,reason from run.pick(null,$1,$2::jsonb||'{"DM":true,"Prediction":true}')`, worker, d.policy).Scan(&ev, &gen, &reason)
+	if err != nil {
+		return nil, dbFailure("prediction_claim", err)
+	}
+	if gen == 0 || ev == nil {
+		return nil, nil
+	}
+	var data []byte
+	if err = d.pool.QueryRow(ctx, "select app.start_prediction($1,$2,$3,$4,$5)", *ev, worker, gen, d.account, d.policy).Scan(&data); err != nil {
+		return nil, dbFailure("prediction_dispatch", err)
+	}
+	if data == nil {
+		return nil, nil
+	}
+	var spec ModelSpec
+	if json.Unmarshal(data, &spec) != nil || spec.Purpose != predictionPurpose || spec.Account != d.account ||
+		spec.ModelRef != DevModel || spec.ModelConfigVersion != DevVersion || spec.OutputLimit != 128 || spec.OutputMode != "text" ||
+		len(spec.ToolSpecs) != 0 || len(spec.Messages) < 3 || len(spec.Messages) > 7 || len(spec.Messages)%2 == 0 ||
+		spec.Messages[0].Role != "system" || len(spec.InputIDs) != 2 || spec.SourceSnapshotRef == "" || spec.RequestID == "" ||
+		spec.RootID == "" || spec.RunID == "" || spec.Deadline.IsZero() {
+		return nil, errors.New("prediction_manifest_rejected")
+	}
+	return sealedPrediction(spec), nil
+}
+func (d *DMs) predictionLive(ctx context.Context, rid, worker string) (bool, error) {
+	var ok bool
+	if err := d.pool.QueryRow(ctx, "select app.prediction_live($1,$2)", rid, worker).Scan(&ok); err != nil {
+		return false, dbFailure("prediction_authority", err)
+	}
+	return ok, nil
+}
+func (d *DMs) finishPrediction(rid, worker string, proof map[string]any, question, reason string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, err := d.pool.Exec(ctx, "select app.finish_prediction($1,$2,$3,$4,$5)", rid, worker, proof, optional(question), reason)
+	if err != nil {
+		return dbFailure("prediction_receipt", err)
+	}
+	return nil
+}

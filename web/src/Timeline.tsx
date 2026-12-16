@@ -25,6 +25,7 @@ function inset(node: HTMLElement) {
 export function Timeline({
   locate,
   reading,
+  onLeaveLatest,
   bookmark,
   mark,
   resumeMark,
@@ -40,6 +41,7 @@ export function Timeline({
 }: {
   locate: React.RefObject<((id: string) => void) | null>;
   reading: React.RefObject<Reading>;
+  onLeaveLatest?: () => void;
   bookmark?: string;
   mark: (id?: string) => void;
   resumeMark: React.RefObject<string | undefined>;
@@ -54,6 +56,7 @@ export function Timeline({
   refresh: () => void;
 }) {
   const list = useRef<HTMLDivElement>(null);
+  const bottom = useRef(0);
   const seen = useRef(new Set<number>());
   const [readError, warn] = useState("");
   const [newer, setNewer] = useState(false);
@@ -79,6 +82,7 @@ export function Timeline({
   useImperativeHandle(locate, () => jump);
   function remember(node: HTMLElement) {
     if (node.scrollHeight - node.scrollTop - node.clientHeight < 12) {
+      bottom.current = node.scrollHeight - node.clientHeight;
       reading.current = {};
       setNewer(false);
       return;
@@ -94,6 +98,7 @@ export function Timeline({
         offset: first.getBoundingClientRect().top - top,
         latest: reading.current.latest ?? snapshot.room_watermark,
       };
+    if (first) onLeaveLatest?.();
   }
 
   useLayoutEffect(() => {
@@ -101,6 +106,7 @@ export function Timeline({
     function restore() {
       const { id, seq, offset, latest } = reading.current;
       if (!id) {
+        bottom.current = node.scrollHeight - node.clientHeight;
         node.scrollTop = node.scrollHeight;
         return;
       }
@@ -190,7 +196,15 @@ export function Timeline({
         role="log"
         aria-label="私聊消息"
         onScroll={(event) => {
-          remember(event.currentTarget);
+          const node = event.currentTarget;
+          // Reflow can generate a scroll event before ResizeObserver runs.
+          const end = node.scrollHeight - node.clientHeight;
+          if (onLeaveLatest && !reading.current.id && bottom.current !== end) {
+            bottom.current = end;
+            node.scrollTop = end;
+            return;
+          }
+          remember(node);
         }}
       >
         {marked && (

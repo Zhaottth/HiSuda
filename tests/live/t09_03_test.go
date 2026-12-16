@@ -34,9 +34,12 @@ func TestWebSession(t *testing.T) {
 	web, e := filepath.Abs("../../web/dist")
 	check(t, e)
 	t.Setenv("HISUDA_WEB_ROOT", web)
-	live := os.Getenv("HISUDA_LIVE") == "T09.03"
 	mode := os.Getenv("WEB_SESSION")
-	if (mode != "e2e" && mode != "preview" && mode != "live") || (mode == "live") != live {
+	prediction := mode == "prediction" || mode == "prediction-live"
+	live := mode == "live" || mode == "prediction-live"
+	task := os.Getenv("HISUDA_LIVE")
+	if (!live && (task != "" || mode != "preview" && mode != "e2e" && !prediction)) ||
+		(mode == "live" && task != "T09.03") || (mode == "prediction-live" && task != "T09.04") {
 		t.Fatal("inconsistent browser test mode")
 	}
 	var model runtime.ModelInterface
@@ -83,8 +86,24 @@ func TestWebSession(t *testing.T) {
 			return emit(runtime.ModelDelta{Text: rec(key, "seal", `,"last_segment_seq":2`)})
 		}}
 	}
+	if prediction && !live {
+		frames := model.(frameProvider)
+		frames.ModelInterface = controlledDM{reply: func(s runtime.ModelSpec) runtime.ModelReply {
+			if s.Purpose != "composer_prediction" || len(s.ToolSpecs) != 0 {
+				t.Error("unsealed prediction")
+			}
+			if s.Messages[len(s.Messages)-2].Content == "临近截止时的回答" {
+				time.Sleep(1810 * time.Millisecond)
+			}
+			return runtime.ModelReply{FinishReason: "stop", Text: `{"suggestion":"那下午去哪里比较好？"}`}
+		}}
+		model = frames
+	}
 	c := dmClient(t, model, "publish_frames")
 	credentials := map[string]string{"mode": mode}
+	if mode == "prediction-live" && os.Getenv("PREDICTION_CASE") == "single" {
+		credentials["single"] = "true"
+	}
 	for _, prefix := range []string{"", "other"} {
 		email, pass := random()[:20]+"@example.invalid", random()
 		credentials[prefix+"email"] = email
@@ -105,6 +124,9 @@ func TestWebSession(t *testing.T) {
 		fixture(t, "update app.bots set avatar='"+[]string{"圆角方形/晴空蓝", "圆形/麦芽金", "圆角三角/海松绿", "柔方形/鸢尾紫"}[i]+"' where id='"+row.Bot.ID+"'")
 	}
 	grantDM(t, main.Bot.ID)
+	if prediction {
+		grantPrediction(t, main.Bot.ID)
+	}
 	path := "/api/rooms/" + main.Bot.DM + "/messages"
 	if !live {
 		for i, body := range []string{"周六想在杭州走走，别排得太满。", "如果下雨呢？", "想带相机去，几点的光线好？"} {
@@ -142,6 +164,10 @@ select count(*) from app.messages where sender_kind='bot' and reply_to_id is not
 select count(*) from app.messages where state='interrupted';select count(*) from app.reservations where state='settled'`); counts != "13\n1\n6\n1\n7" {
 			t.Fatal("expected three seeded and four manual turns with one user reply and one interrupted bubble", counts)
 		}
+	}
+	if prediction {
+		auditPredictionSession(t, live)
+		return
 	}
 	if live {
 		t.Log(fixture(t, `select f.id,f.request_id,f.receipt->>'provider',h.state,h.consumed_amount,f.receipt#>>'{usage,Input}',f.receipt#>>'{usage,Output}' from run.effects f join app.reservations h on h.effect_id=f.id`))

@@ -294,3 +294,69 @@ func (m *dmManifest) project(spec *ModelSpec, history []Entry, tool ToolSpec) er
 	}
 	return nil
 }
+
+// Maintenance owns exactly one sealed inference. No agent turn, tools, continuation,
+// history write, or resubmission is permitted for an editor suggestion.
+func (d *DMs) Predict(ctx context.Context) error {
+	worker := newID()
+	req, err := d.takePrediction(ctx, worker)
+	if err != nil || req == nil {
+		return err
+	}
+	spec := req.spec
+	scope, stop := context.WithDeadline(ctx, spec.Deadline)
+	defer stop()
+	var answer ModelReply
+	reason, question := "revoked", ""
+	live, checkErr := d.predictionLive(scope, spec.RunID, worker)
+	if live && scope.Err() == nil {
+		done := make(chan error, 1)
+		go func() {
+			tick := time.NewTicker(100 * time.Millisecond)
+			defer tick.Stop()
+			for {
+				select {
+				case <-scope.Done():
+					done <- nil
+					return
+				case <-tick.C:
+					ok, e := d.predictionLive(scope, spec.RunID, worker)
+					if !ok {
+						if scope.Err() != nil {
+							e = nil
+						}
+						done <- e
+						stop()
+						return
+					}
+				}
+			}
+		}()
+		answer, err = d.model.Complete(scope, req)
+		ended := scope.Err()
+		stop()
+		checkErr = <-done
+		switch {
+		case errors.Is(ended, context.DeadlineExceeded):
+			reason = "timeout"
+		case ended != nil:
+			reason = "revoked"
+		case err != nil:
+			reason = "transport"
+		case answer.RequestID != spec.RequestID || answer.FinishReason != "stop" || answer.Call != (ToolCall{}):
+			reason = "invalid_output"
+		case answer.Usage.State != "confirmed" || answer.ProviderRequestID == "" ||
+			answer.Usage.Input < 1 || answer.Usage.Input > 2048 || answer.Usage.Output < 1 ||
+			answer.Usage.Output > spec.OutputLimit || answer.Usage.CachedInput < 0 || answer.Usage.CachedInput > answer.Usage.Input:
+			reason = "unknown_usage"
+		default:
+			question, reason = predictionText(answer.Text)
+		}
+	}
+	if answer.RequestID != spec.RequestID || answer.Usage.State == "" {
+		answer.Usage = Usage{State: "unknown"}
+	}
+	proof := map[string]any{"schema_version": 1, "provider": answer.ProviderRequestID, "request": spec.RequestID,
+		"usage": answer.Usage, "reason": reason}
+	return errors.Join(checkErr, d.finishPrediction(spec.RunID, worker, proof, question, reason))
+}

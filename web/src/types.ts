@@ -37,5 +37,21 @@ export type Room = {
 export type Preferences = {
   primary_bot_id: string | null;
   reduce_motion: boolean;
+  composer_prediction_enabled: boolean;
+  composer_feedback_enabled: boolean;
+  composer_available: boolean;
+  composer_epoch: number;
   version: number;
 };
+
+export type Prediction = {
+  state: "pending" | "ready" | "skipped" | "cancelled" | "failed";
+  prediction_id?: string;
+  answer_message_id?: string;
+  answer_revision?: number;
+  suggestion?: string;
+  remaining_ms?: number;
+  retry_ms?: number;
+};
+export type PredictionEvent = "shown" | "dismissed" | "accepted" | "sent_edited" | "sent_unchanged";
+export type CancelReason = "edit" | "inactive" | "changed" | "dismissed" | "expired" | "offline";

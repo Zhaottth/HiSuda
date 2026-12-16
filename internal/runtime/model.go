@@ -4,13 +4,16 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -308,4 +311,46 @@ func (r *ModelRequest) Claim() (ModelSpec, error) {
 		return ModelSpec{}, &ModelError{"invalid_permit"}
 	}
 	return r.spec, nil
+}
+
+const predictionPurpose = "composer_prediction"
+
+// Conservative plain text boundary: reject mixed actions, links, private identifiers
+// and protocols, even when the provider labels them as a question.
+var unsafeQuestion = regexp.MustCompile(`(?i)(https?|www\.|[<>@/\\{}\[\]` + "\x60" + `#=:：]|[0-9]{5}|验证码|密码|密钥|令牌|授权|付款|支付|删除|同意|确认|转账|批准|执行|发送|联系|帮我发|订购|购买|扣款|汇款|转发|答应|允许|承诺|清空|下单|代付|转钱|删掉|签署|发给|买下|发邮件|\b(yes|approve|authorize|confirm|accept|agree|transfer|delete|remove|unsubscribe|pay|purchase|execute|send|forward|email|contact|password|secret|token|pin|otp|buy|charge|wire|erase|wipe|refund)\b)`)
+
+func predictionText(body string) (string, string) {
+	if !utf8.ValidString(body) || len(body) > 1024 || !json.Valid([]byte(body)) {
+		return "", "invalid_output"
+	}
+	d := json.NewDecoder(strings.NewReader(body))
+	open, _ := d.Token()
+	key, _ := d.Token()
+	if open != json.Delim('{') || key != "suggestion" {
+		return "", "invalid_output"
+	}
+	var s *string
+	if d.Decode(&s) != nil || d.More() {
+		return "", "invalid_output"
+	}
+	if s == nil {
+		return "", "no_suggestion"
+	}
+	v := *s
+	n := utf8.RuneCountInString(v)
+	if n < 2 || n > 48 || strings.TrimSpace(v) != v || strings.IndexFunc(v, func(c rune) bool {
+		return !unicode.IsPrint(c) || c == utf8.RuneError
+	}) >= 0 {
+		return "", "invalid_output"
+	}
+	stem := strings.TrimRight(v, "?？؟")
+	if utf8.RuneCountInString(stem) != n-1 || strings.ContainsAny(stem, "?!。？！;；؟") ||
+		unsafeQuestion.MatchString(v) || strings.IndexFunc(stem, unicode.IsLetter) < 0 {
+		return "", "unsafe"
+	}
+	return v, "ready"
+}
+
+func sealedPrediction(spec ModelSpec) *ModelRequest {
+	return &ModelRequest{claimed: new(atomic.Bool), spec: spec}
 }

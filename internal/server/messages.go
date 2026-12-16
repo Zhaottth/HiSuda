@@ -230,3 +230,101 @@ func (c *customers) subscribe(w http.ResponseWriter, r *http.Request, token []by
 		}
 	}
 }
+
+func (c *customers) requestPrediction(w http.ResponseWriter, r *http.Request, token []byte, room string) {
+	var in struct {
+		Version  int
+		Answer   string `json:"answer_message_id"`
+		Revision int64  `json:"answer_revision"`
+		Nonce    string `json:"editor_nonce"`
+	}
+	if !decode(w, r, &in, "version", "answer_message_id", "answer_revision", "editor_nonce") {
+		return
+	}
+	if in.Version != 1 || in.Revision < 1 || !uuid.MatchString(in.Answer) || !uuid.MatchString(in.Nonce) {
+		reject(w, 422, "invalid_prediction")
+		return
+	}
+	if c.dm == nil {
+		reply(w, 200, map[string]string{"state": "skipped", "reason": "unavailable"})
+		return
+	}
+	var result map[string]any
+	err := c.db.QueryRow(r.Context(), "select app.request_prediction($1,$2,$3,$4,$5,$6,$7,$8)", token, room, in.Answer, in.Revision,
+		digest(in.Nonce), r.Header.Get("Idempotency-Key"), c.dm.Account(), c.policy.Queue).Scan(&result)
+	if err != nil {
+		failure(w, err)
+		return
+	}
+	if result["state"] == "pending" {
+		select {
+		case c.predictionsReady <- struct{}{}:
+		default:
+		}
+		reply(w, 202, result)
+		return
+	}
+	reply(w, 200, result)
+}
+
+func (c *customers) predictionStatus(w http.ResponseWriter, r *http.Request, token []byte, parts []string) {
+	editor := r.Header.Get("Editor-Nonce")
+	if len(r.Header.Values("Editor-Nonce")) != 1 || !uuid.MatchString(editor) {
+		reject(w, 422, "invalid_editor")
+		return
+	}
+	action, value := "status", ""
+	pool := c.db
+	switch {
+	case len(parts) == 3 && r.Method == "GET":
+	case len(parts) == 4 && r.Method == "POST" && parts[3] == "cancel":
+		var in struct {
+			Version int
+			Reason  string
+		}
+		if !decode(w, r, &in, "version", "reason") {
+			return
+		}
+		if in.Version != 1 {
+			reject(w, 422, "invalid_version")
+			return
+		}
+		switch in.Reason {
+		case "edit", "dismissed", "inactive", "expired", "changed", "offline":
+			action, value = "cancel", in.Reason
+			pool = c.control
+		default:
+			reject(w, 422, "invalid_cancel")
+			return
+		}
+	case len(parts) == 4 && r.Method == "POST" && parts[3] == "feedback":
+		var in struct {
+			Version int
+			Event   string
+		}
+		if !decode(w, r, &in, "version", "event") {
+			return
+		}
+		if in.Version != 1 {
+			reject(w, 422, "invalid_version")
+			return
+		}
+		switch in.Event {
+		case "shown", "accepted", "dismissed", "sent_edited", "sent_unchanged":
+			action, value = "feedback", in.Event
+		default:
+			reject(w, 422, "invalid_feedback")
+			return
+		}
+	default:
+		reject(w, 404, "not_found")
+		return
+	}
+	var result json.RawMessage
+	if err := pool.QueryRow(r.Context(), "select app.prediction_status($1,$2,$3,$4,$5,$6)", token, parts[2],
+		digest(editor), action, value, r.Header.Get("Idempotency-Key")).Scan(&result); err != nil {
+		failure(w, err)
+		return
+	}
+	reply(w, 200, result)
+}

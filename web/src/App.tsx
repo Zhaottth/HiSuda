@@ -1,3 +1,4 @@
+import { useComposerPrediction } from "./useComposerPrediction";
 import { Personal } from "./Personal";
 import { CameraCapture } from "./CameraCapture";
 import { Library, useMaterials } from "./Library";
@@ -523,6 +524,7 @@ function Workspace({
             mark={(bookmark) => change((prev) => ({ ...prev, [id]: { ...prev[id], bookmark } }))}
             resumeMark={resumeMark}
             otherUnread={visibleUnread.some((room) => room !== id)}
+            preferences={preferences}
             draft={drafts[id] ?? ""}
             edit={(text) => setDrafts((prev) => ({ ...prev, [id]: text }))}
             makePrimary={!saving && bot !== primary ? async () => {
@@ -609,6 +611,27 @@ function Workspace({
           logout={logout}
           error={preferenceError}
           theme={toggle}
+          prediction={preferences && (
+            <section aria-label="聊天">
+              <div><Sparkles /><span>聊天</span></div>
+              <label>
+                <span>下一句建议<small>{preferences.composer_available
+                  ? "根据本人私聊最近三轮生成，费用计入当前空间模型额度。接受后可编辑。"
+                  : "当前空间暂未开放下一句建议。"}</small></span>
+                <input type="checkbox" aria-label="下一句建议"
+                  disabled={saving || (!preferences.composer_available && !preferences.composer_prediction_enabled)}
+                  checked={preferences.composer_prediction_enabled}
+                  onChange={(e) => void update({composer_prediction_enabled:e.target.checked})}/>
+              </label>
+              <label>
+                <span>建议使用统计<small>只记录展示、接受、忽略和发送状态，不收集草稿。</small></span>
+                <input type="checkbox" aria-label="建议使用统计"
+                  disabled={saving || (!preferences.composer_available && !preferences.composer_feedback_enabled)}
+                  checked={preferences.composer_feedback_enabled}
+                  onChange={(e) => void update({composer_feedback_enabled:e.target.checked})}/>
+              </label>
+            </section>
+          )}
           motion={preferences && (
             <label>
               <Sparkles />
@@ -670,6 +693,7 @@ function Chat({
   mark,
   resumeMark,
   otherUnread,
+  preferences,
   draft,
   edit,
   makePrimary,
@@ -696,6 +720,7 @@ function Chat({
   mark: (id?: string) => void;
   resumeMark: React.RefObject<string | undefined>;
   otherUnread: boolean;
+  preferences?: Preferences;
   draft: string;
   edit: (text: string) => void;
   makePrimary?: () => void;
@@ -747,6 +772,27 @@ function Chat({
   useEffect(() => {
     if (!visible || connection === "forbidden") setTool(undefined);
   }, [visible, connection]);
+  const prediction = useComposerPrediction(
+    field, signal, preferences, visible && live && !uncertain && !menu && !audioInfo && !photoOpen &&
+      !reply && !tool && !details, snapshot?.messages.at(-1), draft, edit,
+    () => !reading.current.id, expired,
+  );
+  const [compact, setCompact] = useState(!desktop);
+  useLayoutEffect(() => {
+    const node = field.current?.closest(".composewrap");
+    if (!node) return;
+    const touch = matchMedia("(pointer: coarse)");
+    const measure = () => setCompact(!desktop || touch.matches || node.clientWidth < 580);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    touch.addEventListener("change", measure);
+    return () => {
+      observer.disconnect();
+      touch.removeEventListener("change", measure);
+    };
+  }, [desktop, visible, connection]);
+  const ghost = !compact && prediction.text;
   const canSend = live && !sending && draft.trim() !== "" && (!reply || !!parent || uncertain);
   const streaming = snapshot?.messages.some((m) => m.state === "streaming");
   useEffect(() => {
@@ -771,13 +817,14 @@ function Chat({
     if (!node) return;
     node.style.height = "auto";
     node.style.height = node.scrollHeight + "px";
-  }, [draft, visible, !!snapshot]);
+  }, [draft, visible, !!snapshot, ghost]);
 
   async function send() {
     if (!canSend || sendingNow.current) return;
     if (new TextEncoder().encode(draft).length > draftBytes)
       return warn("消息超过 1 KiB，请缩短后发送。");
     const attempt = pending.current ?? { key: crypto.randomUUID(), body: draft, reply };
+    const committed = prediction.sending(attempt.body);
     sendingNow.current = true;
     pending.current = attempt;
     setSending(true);
@@ -787,6 +834,7 @@ function Chat({
       if (signal.aborted || pending.current !== attempt) return;
       pending.current = null;
       const { message_id, request_id } = receipt;
+      committed(message_id);
       if (request_id) setRequests((prev) => ({ ...prev, [message_id]: request_id }));
       setReply(undefined);
       setUncertain(false);
@@ -947,6 +995,7 @@ function Chat({
             bot={bot}
             live={live && !menu && !audioInfo && !photoOpen && tool !== "file" && !(details && overlay)}
             reading={reading}
+            onLeaveLatest={preferences?.composer_prediction_enabled ? prediction.scroll : undefined}
             bookmark={bookmark}
             mark={mark}
             resumeMark={resumeMark}
@@ -1022,6 +1071,16 @@ function Chat({
                 </button>
               </div>
             )}
+            {prediction.text && compact && (
+              <div className="suggestion">
+                <button type="button" ref={prediction.hint} dir="auto" onMouseDown={e => e.preventDefault()}
+                  aria-label={"使用建议问题，填入草稿，" + prediction.text} onClick={prediction.accept}>
+                  {prediction.text}
+                </button>
+                <button type="button" aria-label="忽略建议" onClick={prediction.dismiss}><X size={16}/></button>
+              </div>
+            )}
+            {prediction.text && <span role="status" className="prediction-alert">有下一句建议，可接受或忽略</span>}
             <div className="composer">
               <div className="compose-line">
                 {desktop && plus}
@@ -1031,14 +1090,22 @@ function Chat({
                   ref={field}
                   rows={1}
                   value={draft}
-                  placeholder={desktop ? "发消息给 " + bot.name : "发消息…"}
+                  placeholder={ghost || (desktop ? "发消息给 " + bot.name : "发消息…")}
+                  data-suggestion={ghost ? "true" : undefined}
+                  onCompositionStart={() => prediction.composition(true)}
+                  onCompositionEnd={() => prediction.composition(false)}
+                  onBeforeInput={prediction.changed}
+                  onDrop={prediction.changed}
+                  onPaste={prediction.changed}
                   readOnly={sending || uncertain}
                   onChange={(event) => {
+                    prediction.changed();
                     setTool(undefined);
                     edit(event.target.value);
                     warn("");
                   }}
                   onKeyDown={(event) => {
+                    if (prediction.key(event)) return;
                     if (
                       event.key === "Enter" &&
                       !event.shiftKey &&
@@ -1050,6 +1117,12 @@ function Chat({
                     }
                   }}
                 />
+                {ghost && <>
+                  <button type="button" ref={prediction.hint} className="accept-tab" onMouseDown={e => e.preventDefault()}
+                    aria-label={"Tab 接受，" + ghost} onClick={prediction.accept}>Tab 接受</button>
+                  <button type="button" className="dismiss-tab" aria-label="忽略建议"
+                    onClick={prediction.dismiss}><X size={14}/></button>
+                </>}
                 <button
                   className="draft-tool"
                   title="使用系统听写"
@@ -1070,7 +1143,7 @@ function Chat({
                     className={uncertain ? "primary" : "send"}
                     aria-label={uncertain ? "原键核对" : "发送"}
                     disabled={!canSend}
-                    onClick={() => void send()}
+                    onClick={(e) => { if (!e.detail || !prediction.guardClick()) void send(); }}
                   >
                     {uncertain ? "原键核对" : <ArrowUp size={20} strokeWidth={2.5} />}
                   </button>

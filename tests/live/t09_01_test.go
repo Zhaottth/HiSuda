@@ -32,7 +32,7 @@ func dmClient(t *testing.T, model runtime.ModelInterface, mode string) client {
 	ca, cert, key := testTLS(t, t.TempDir())
 	t.Setenv("HISUDA_TLS_CERT", cert)
 	t.Setenv("HISUDA_TLS_KEY", key)
-	if os.Getenv("HISUDA_LIVE") != "T09.03" {
+	if os.Getenv("HISUDA_LIVE") != "T09.03" && os.Getenv("HISUDA_LIVE") != "T09.04" {
 		t.Setenv(runtime.DevKey, random())
 	}
 	t.Setenv("HISUDA_DM_MODE", mode)

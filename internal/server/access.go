@@ -15,16 +15,17 @@ import (
 )
 
 type customers struct {
-	dm              *runtime.DMs
-	messagesReady   chan struct{}
-	events          sync.Map
-	streams         chan struct{}
-	control, worker *pgxpool.Pool
-	dir             *os.Root
-	policy          runtime.Dispatch
-	wake            chan struct{}
-	db              *pgxpool.Pool
-	passwords       chan struct{}
+	dm               *runtime.DMs
+	messagesReady    chan struct{}
+	predictionsReady chan struct{}
+	events           sync.Map
+	streams          chan struct{}
+	control, worker  *pgxpool.Pool
+	dir              *os.Root
+	policy           runtime.Dispatch
+	wake             chan struct{}
+	db               *pgxpool.Pool
+	passwords        chan struct{}
 }
 
 func openCustomers(ctx context.Context, d *runtime.Database, p runtime.Dispatch, model runtime.ModelInterface) (*customers, error) {
@@ -81,6 +82,7 @@ func openCustomers(ctx context.Context, d *runtime.Database, p runtime.Dispatch,
 		}
 	}
 	if mode != "" {
+		c.predictionsReady = make(chan struct{}, 1)
 		c.dm, err = runtime.OpenDMs(ctx, d, model, mode == "publish_frames", c.signalRoom)
 		if err != nil {
 			c.close()
@@ -169,6 +171,7 @@ func (c *customers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token := digest(cookies[0].Value)
+	w.Header().Set("Cache-Control", "no-store")
 	if r.URL.Path == "/api/account" && (r.Method == "GET" || r.Method == "PATCH") {
 		c.preferences(w, r, token)
 		return
@@ -191,6 +194,14 @@ func (c *customers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
+	if len(parts) == 4 && parts[0] == "api" && parts[1] == "rooms" && uuid.MatchString(parts[2]) && parts[3] == "composer-predictions" && r.Method == "POST" {
+		c.requestPrediction(w, r, token, parts[2])
+		return
+	}
+	if (len(parts) == 3 || len(parts) == 4) && parts[0] == "api" && parts[1] == "composer-predictions" && uuid.MatchString(parts[2]) {
+		c.predictionStatus(w, r, token, parts)
+		return
+	}
 	if (len(parts) == 3 || len(parts) == 4) && parts[0] == "api" && uuid.MatchString(parts[2]) {
 		if parts[1] == "bots" && (len(parts) == 3 && r.Method == "PATCH" || len(parts) == 4 && parts[3] == "probe" && r.Method == "POST") {
 			c.command(w, r, token, parts)

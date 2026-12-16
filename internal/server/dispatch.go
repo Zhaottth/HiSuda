@@ -90,7 +90,7 @@ func (c *customers) start(parent context.Context) func() {
 		for ctx.Err() == nil {
 			batch := ctx
 			var stop context.CancelFunc
-			if name != "dm" {
+			if name != "dm" && name != "prediction" {
 				batch, stop = context.WithTimeout(ctx, 2*time.Second)
 			}
 			err := step(batch)
@@ -98,8 +98,8 @@ func (c *customers) start(parent context.Context) func() {
 				stop()
 			}
 			if err != nil && ctx.Err() == nil {
-				if name == "dm" {
-					log.Printf("dm_step: %v", err)
+				if name == "dm" || name == "prediction" {
+					log.Printf("%s_step: %v", name, err)
 				} else {
 					log.Printf("product_%s_unconfirmed", name)
 				}
@@ -116,8 +116,10 @@ func (c *customers) start(parent context.Context) func() {
 		wg.Add(1)
 		go loop("dm", c.messagesReady, 250*time.Millisecond, c.dm.Process)
 		wg.Add(1)
+		go loop("prediction", c.predictionsReady, 250*time.Millisecond, c.dm.Predict)
+		wg.Add(1)
 		go loop("expiry", nil, time.Second, func(ctx context.Context) error {
-			_, err := c.db.Exec(ctx, "select app.reap_frames()")
+			_, err := c.db.Exec(ctx, "select app.reap_frames(),app.reap_predictions()")
 			return err
 		})
 	}

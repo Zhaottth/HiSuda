@@ -43,3 +43,9 @@ V2-06 最终 schema 11。previous、billing、identity 三种模式分别从 6b4
 15 仅保存 app.bots 当前头像。bot.avatar 独立核权，只有受限测试库中匹配原开发合同的本人个人授权才补此动作。客户端发送静态缩略图，API 按 192 × 192 JPEG、最多 65536 字节验证并重编码。回执含引用，不含图片。重置或替换后旧摘要不能再读。头像不生成 Run，不授予推理权限。
 
 按 README 的 WSL 环境用 bash tests/pg.sh frames 从 3a938cb 的 13 升级至 15。空库应用 15 项，升级应用 2 项，并发重复进程应用 0 项。禁止修改已应用 SQL，禁止用旧二进制写入新版库。当前仅验证独占 hisuda_test。
+
+### 16 · T09.04
+
+`00016_composer_predictions.sql` 将建议与可选统计偏好存于 app.tenant_members，按当前登录与编辑器绑定摘要读取 app.composer_predictions。唯一键限制本人原始提问，部分唯一索引限制每人一条 pending。准备、派发、读取时重验最近的公开问答、消息修订和授权。候选仅在 ready 期间可读，取消和过期清空正文。保留关联请求、费用与撤销证据。
+
+维护执行复用 run.pick、模型 Effect、原预留与结算。它不持有会话写者或 BotLease，不能触发前台历史写入。单独核对预测子预算及每周余量，未确认用量保留 disputed。按上级 README 用 bash tests/pg.sh chat 从 485fe37 的 15 升级，省略 chat 即空库安装。只在隔离 PG18 上验证。回退使用匹配应用和库版本的全新测试环境，保留旧迁移及既有回执。
