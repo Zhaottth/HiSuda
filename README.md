@@ -546,3 +546,19 @@ GET `/api/tasks/{id}/progress` 的可选 Snapshot-Cursor 使用 progress_cursor�
 ## V2-09 上下文、短信与文件
 
 [工程交接和实证](docs/reports/V2-09.md)。已快进至 4b841c6。T13.01 在本地工作树进行，整小时联测与账单未验，保持 partial。T22.04#core_sms 缺短信服务与测试手机，未启用。
+
+以下命令针对 codex/v2-09 的待验工作树。迁移链 26–30 已在隔离专库跑过，未作为可发布制品提交。WSL 的 Windows Git worktree 先按前述环境设置路径并在工作树根目录执行下列命令。每行测试各用新专库。
+
+```bash
+export GIT_DIR=$(wslpath "$(sed -e 's/^gitdir: //' -e 's/\r$//' .git)") GIT_WORK_TREE=$PWD
+unset HISUDA_LIVE HISUDA_OPENAI_TEST_KEY
+bash tests/pg.sh go test -race -v -count=1 -run '^TestT1301$' ./...
+bash tests/pg.sh plans go test -race -v -count=1 -run '^TestHistory(Range|Search)$' ./internal/runtime ./tests/live
+bash tests/pg.sh go test -race -v -count=1 -run '^TestT1501$' ./...
+bash tests/pg.sh plans go test -race -v -count=1 -run '^TestT1502$/^file_access$' ./...
+WEB_SESSION=files bash tests/pg.sh go test -timeout=0 -v -count=1 -run '^TestT1502$' ./tests/live
+```
+
+最后一行会等待浏览器，先在 Windows 执行 `npm --prefix web run build`，使用 T09.03 的隔离证书和账号步骤，WEB_REAL=0，筛选 `npm --prefix web run test:e2e -- --grep '@T15.02'`。人工预览用 WEB_SESSION=file-preview。只对本轮 live.test 核实身份和监听后发 TERM。不要打印临时账号、导出 Cookie 或修改系统证书。原 10 分钟授权不延长。
+
+客户服务仅在指定独享私有绝对目录 HISUDA_FILE_VOLUME 并具备明确授权时开放账户文件。当前测试上限为 16 MiB，服务端单文件最多 64 MiB，图片最多 12 MiB。账户文件在资料空间的全部页，本页资料仍仅在本页。私聊分享、撤销和版本删除均需确认。公开分页查词使用 POST /api/rooms/{room_id}/messages/search，正文为 version=1 和 term，续页提交原 Snapshot-Cursor 及扫描到的 through 作为 After-Seq。旧游标返回 410 后重新获取。查询不更新已读或启动推理。
