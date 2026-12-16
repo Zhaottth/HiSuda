@@ -42,14 +42,15 @@ func TestWebSession(t *testing.T) {
 		(mode == "live" && task != "T09.03") || (mode == "prediction-live" && task != "T09.04") {
 		t.Fatal("inconsistent browser test mode")
 	}
+	isolated := mode == "prediction-live" && os.Getenv("PREDICTION_CASE") == "isolated"
+	if live && os.Getenv(runtime.DevKey) == "" {
+		t.Fatal("missing test account")
+	}
 	var model runtime.ModelInterface
-	if live {
-		if os.Getenv(runtime.DevKey) == "" {
-			t.Fatal("missing test account")
-		}
+	if live && !isolated {
 		model = providers.OpenAI{}
 	} else {
-		model = frameProvider{script: func(ctx context.Context, s runtime.ModelSpec, emit func(runtime.ModelDelta) error) error {
+		frames := frameProvider{script: func(ctx context.Context, s runtime.ModelSpec, emit func(runtime.ModelDelta) error) error {
 			key := s.RequestID
 			parts := []string{"可以。先沿着湖边散步，", "再去附近的小店坐坐。"}
 			wait := 350 * time.Millisecond
@@ -85,6 +86,13 @@ func TestWebSession(t *testing.T) {
 			}
 			return emit(runtime.ModelDelta{Text: rec(key, "seal", `,"last_segment_seq":2`)})
 		}}
+		if isolated {
+			// Only this explicit test uses a published fixture pair as input.
+			// The suggestion still goes through the original paid provider.
+			frames.ModelInterface = &onePrediction{ModelInterface: providers.OpenAI{}}
+			t.Log("isolated prediction: fixture source, one live completion")
+		}
+		model = frames
 	}
 	if prediction && !live {
 		frames := model.(frameProvider)
@@ -101,7 +109,10 @@ func TestWebSession(t *testing.T) {
 	}
 	c := dmClient(t, model, "publish_frames")
 	credentials := map[string]string{"mode": mode}
-	if mode == "prediction-live" && os.Getenv("PREDICTION_CASE") == "single" {
+	if isolated {
+		credentials["isolated"] = "true"
+	}
+	if isolated || (mode == "prediction-live" && os.Getenv("PREDICTION_CASE") == "single") {
 		credentials["single"] = "true"
 	}
 	for _, prefix := range []string{"", "other"} {

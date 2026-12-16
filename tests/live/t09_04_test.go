@@ -358,11 +358,31 @@ func TestT0904(t *testing.T) {
 	}
 }
 
+type onePrediction struct {
+	runtime.ModelInterface
+	called atomic.Bool
+}
+
+func (m *onePrediction) Complete(ctx context.Context, r *runtime.ModelRequest) (runtime.ModelReply, error) {
+	if !m.called.CompareAndSwap(false, true) {
+		return runtime.ModelReply{}, fmt.Errorf("isolated prediction already requested")
+	}
+	return m.ModelInterface.Complete(ctx, r)
+}
+
 func auditPredictionSession(t *testing.T, live bool) {
 	t.Helper()
 	t.Log(fixture(t, `select f.id,f.request_id,f.receipt->>'provider',f.args_ref#>>'{spec,Purpose}',h.state,h.consumed_amount,
- f.receipt#>>'{usage,Input}',f.receipt#>>'{usage,Output}',f.created_at,f.updated_at
+ f.receipt#>>'{usage,Input}',f.receipt#>>'{usage,Output}',f.created_at,f.updated_at,
+ h.reserved_amount,f.state,f.receipt->>'reason',f.args_ref#>>'{spec,ModelRef}',f.args_ref#>>'{spec,ModelConfigVersion}'
  from run.effects f join app.reservations h on h.effect_id=f.id order by f.created_at;
+ select 'prediction timing',p.request_id,e.created_at as published,p.created_at as accepted,p.deadline,
+ f.dispatch_evidence#>>'{events,0,request_started_at}',f.dispatch_evidence#>>'{events,-1,observed_at}'
+ from app.composer_predictions p
+ left join app.visible_events e on e.stream_id=p.room_id and e.event_key=p.answer_message_id
+   and e.resource_revision=p.answer_revision and e.event_type='message.published'
+ left join run.effects f on f.root_id=p.root_id and f.request_id=p.request_id
+ order by p.created_at;
  select p.state,p.reason,p.created_at,p.expires_at,coalesce(k.event,'none')
  from app.composer_predictions p left join lateral jsonb_object_keys(p.feedback) k(event) on true
  order by p.created_at limit 24`))
@@ -374,7 +394,16 @@ func auditPredictionSession(t *testing.T, live bool) {
  select count(*) from app.composer_predictions where feedback ? 'sent_edited'`)
 	if live {
 		expected := "2\n2\n0\n2\n2\n1"
-		if os.Getenv("PREDICTION_CASE") == "single" {
+		scenario := os.Getenv("PREDICTION_CASE")
+		if scenario == "isolated" {
+			if got := fixture(t, `select count(*) from run.effects where kind='model' and args_ref#>>'{spec,Purpose}'='dm.reply'
+ and receipt->>'provider' like 'fixture-%';
+ select count(*) from run.effects where kind='model' and args_ref#>>'{spec,Purpose}'='composer_prediction'
+ and receipt->>'provider' like 'fixture-%'`); got != "1\n0" {
+				t.Fatal("unexpected isolated source or mocked prediction", got)
+			}
+		}
+		if scenario == "single" || scenario == "isolated" {
 			expected = "1\n1\n0\n1\n1\n0"
 		}
 		if counts != expected {

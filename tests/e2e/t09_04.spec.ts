@@ -28,6 +28,8 @@ test("@T09.04 已发布答复、独立预测与显式发送", async ({page})=>{
      !["prediction","prediction-live"].includes(cfg.mode) || live!==(process.env.PREDICTION_LIVE==="1"))
     throw new Error("expected isolated prediction session");
   const single=live && cfg.single==="true";
+  const isolated=single && cfg.isolated==="true";
+  if (isolated !== (process.env.PREDICTION_CASE==="isolated")) throw new Error("wrong prediction scenario");
   const maxCalls=live?(single?1:2):9;
   let sends=0,requests=0;
   const errors:string[]=[];
@@ -65,13 +67,23 @@ test("@T09.04 已发布答复、独立预测与显式发送", async ({page})=>{
     await expect(input).toHaveValue("");
     await expect(page.locator('[data-order="'+seq+'"]')).toHaveAttribute("data-state","published",{timeout:48000});
     if(shown){
-      await expect(hint(page)).toBeVisible({timeout:3300});
+      if (single) console.log("main answer visible (ms)",Date.now()-start);
+      try {
+        await expect(hint(page)).toBeVisible({timeout:3300});
+      } catch (error) {
+        if (single) {
+          console.log("no visible suggestion", {sends,requests,timeline,errors});
+          await expect(input).toHaveValue("");
+          await shot(page,"prediction-unavailable");
+        }
+        throw error;
+      }
       timeline.push(Date.now()-start);
       await expect(input).toHaveValue("");
       expect(requests).toBe(before+1);
     }
   };
-  await send(single?"我刚开始学钢琴，第一次练音阶应该先用哪只手？用一句话回答。":
+  await send(isolated?"周六想在杭州走走，别排得太满。":single?"我刚开始练硬笔书法，先练哪种笔画比较好？请只推荐一种，简单说说原因。":
     "我周末想坐地铁去杭州西湖拍日出，先推荐一个拍摄地点，其他细节我还没想好。");
   await expect(button(page,"发送")).toBeDisabled();
   const question=await input.getAttribute("placeholder");
@@ -91,8 +103,9 @@ test("@T09.04 已发布答复、独立预测与显式发送", async ({page})=>{
     console.log("request, interactive, accepted from browser start (ms)",timeline);
     await input.press("End");
     await input.press("Backspace");
-    await input.pressSequentially("，每天练多久？");
-    await expect(input).toHaveValue(question!.slice(0,-1)+"，每天练多久？");
+    const suffix=isolated?"，坐地铁方便吗？":"，每天练多久？";
+    await input.pressSequentially(suffix);
+    await expect(input).toHaveValue(question!.slice(0,-1)+suffix);
     expect([sends,requests]).toEqual([1,1]);
     expect(errors).toEqual([]);
     return;
