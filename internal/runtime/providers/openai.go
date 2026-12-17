@@ -181,7 +181,7 @@ func call(parent context.Context, req *runtime.ModelRequest, emit func(runtime.M
 	}
 	defer body.Close()
 	if tools {
-		err = decodeResponses(ctx, body, &end, emit)
+		err = DecodeResponses(ctx, body, &end, emit)
 	} else if emit != nil {
 		err = decodeStream(ctx, body, &end, emit)
 	} else {
@@ -414,6 +414,10 @@ func encodeResponses(s runtime.ModelSpec) ([]byte, error) {
 	tool := s.ToolSpecs[0]
 	b := responsesBody{Model: s.ModelRef, Limit: s.OutputLimit, Reasoning: map[string]string{"effort": "low"},
 		Stream: true, Choice: "auto", Tools: []responseTool{{Type: "function", Name: tool.Name, Description: tool.Description, Parameters: json.RawMessage(tool.InputSchema), Strict: tool.Name != "UpdateTaskPlan"}}}
+	// 非分帧回复只能走本轮唯一的消息工具。正文、反应和操作均需经过发布核验。
+	if (tool.Name == "TaskAction" || tool.Name == "SendMessage") && s.OutputMode == "publish_complete" {
+		b.Choice = "required"
+	}
 	if s.OutputMode == "tool_result_answer" {
 		b.Choice = "none"
 	}
@@ -487,7 +491,8 @@ type responseStream struct {
 	partsDone, itemDone bool
 }
 
-func decodeResponses(ctx context.Context, body io.Reader, end *runtime.ModelEnd, emit func(runtime.ModelDelta) error) error {
+// DecodeResponses 仅解析给定的响应流。完成项必须再与正常终止事件逐项比对。
+func DecodeResponses(ctx context.Context, body io.Reader, end *runtime.ModelEnd, emit func(runtime.ModelDelta) error) error {
 	state := responseStream{end: end, emit: emit}
 	in := &arrivalReader{Reader: io.LimitReader(body, 1<<20)}
 	scan := bufio.NewScanner(in)

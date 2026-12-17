@@ -88,7 +88,7 @@ func (a *AgentState) updatePlan(ctx context.Context, end ModelEnd) error {
 		return errors.Join(errors.New(reason), s.record(fact{Kind: "tool_result", Request: end.RequestID, Call: c.ID,
 			Message: &Message{Role: "tool", ToolCallID: c.ID, Content: string(body)}}))
 	}
-	if c.Name != "UpdateTaskPlan" || a.tool.spec != registerPlan().spec || a.dm == nil || !a.dm.Planning {
+	if c.Name != "UpdateTaskPlan" || a.tool.spec != registerPlan().spec || a.dm == nil || !a.dm.Planning || a.dm.host == nil || a.dm.host.startMultiply == nil {
 		return reject("task_scope_denied")
 	}
 	var cmd planCommand

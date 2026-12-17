@@ -27,6 +27,7 @@ type DevConfig struct {
 	Database *Database `toml:"database"`
 }
 type Database struct {
+	CaptureChild  ChildReader   `toml:"-"`
 	AsyncMultiply StartMultiply `toml:"-"`
 	policy        Dispatch
 	DevBot        string `toml:"dev_bot"`
@@ -128,6 +129,7 @@ func (d *Database) Connection(role string) (*pgxpool.Config, error) {
 }
 
 type historyStore struct {
+	child             bool
 	notify            func()
 	unsent            *fact
 	late              sync.WaitGroup
@@ -260,88 +262,101 @@ func (s *historyStore) record(f fact) error {
 }
 
 func (s *historyStore) load(ctx context.Context, a *AgentState) error {
-	var suppressed []string
-	if err := s.pool.QueryRow(ctx, "select run.suppressed()").Scan(&suppressed); err != nil {
-		return dbFailure("suppressed", err)
-	}
-	for _, id := range suppressed {
-		a.steering.stopped[id] = true
-	}
-	rows, e := s.pool.Query(ctx, "select * from run.read_main()")
-	if e != nil {
-		return dbFailure("read_main", e)
-	}
-	defer rows.Close()
-	var seq, head int64
-	r := recovery{modes: make(map[string]string), requests: make(map[string]bool)}
-	var watermarks []byte
-	stoppedRequests := map[string]bool{}
-	for rows.Next() {
-		var n, parent int64
-		var key string
-		var data []byte
-		var valid bool
-		var f fact
-		if e = rows.Scan(&n, &parent, &key, &data, &valid, &watermarks, &head); e != nil {
-			return dbFailure("history_row", e)
+	// All pages must describe one snapshot, including suppressions and
+	// deletion epochs. Do not hold the read transaction across model work.
+	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
+		var suppressed []string
+		if err := tx.QueryRow(ctx, "select run.suppressed()").Scan(&suppressed); err != nil {
+			return dbFailure("suppressed", err)
 		}
-		seq++
-		if !valid || seq != n || parent >= n || json.Unmarshal(data, &f) != nil || f.key() != key {
-			return errors.New("history_corrupt")
+		for _, id := range suppressed {
+			a.steering.stopped[id] = true
 		}
-		if f.Kind == "control" {
-			for _, id := range f.Inputs {
-				if a.steering.stopped[id] {
-					stoppedRequests[f.Request] = true
-					a.steering.markProjected(f.Inputs)
-					break
+		var seq, head int64
+		r := recovery{modes: make(map[string]string), requests: make(map[string]bool)}
+		var watermarks []byte
+		stoppedRequests := map[string]bool{}
+		for {
+			before := seq
+			rows, e := tx.Query(ctx, "select * from run.read_range($1,$2)", seq, s.revision)
+			if e != nil {
+				return dbFailure("read_range", e)
+			}
+			for rows.Next() {
+				var n, parent int64
+				var key string
+				var data []byte
+				var valid bool
+				var f fact
+				if e = rows.Scan(&n, &parent, &key, &data, &valid, &watermarks, &head); e != nil {
+					return dbFailure("history_row", e)
+				}
+				seq++
+				if !valid || seq != n || parent >= n || json.Unmarshal(data, &f) != nil || f.key() != key {
+					return errors.New("history_corrupt")
+				}
+				if f.Kind == "control" {
+					for _, id := range f.Inputs {
+						if a.steering.stopped[id] {
+							stoppedRequests[f.Request] = true
+							a.steering.markProjected(f.Inputs)
+							break
+						}
+					}
+				}
+				if stoppedRequests[f.Request] {
+					continue
+				}
+				if err := r.consume(a, f, n, parent); err != nil {
+					return fmt.Errorf("history seq %d: %w", n, err)
 				}
 			}
+			if rows.Err() != nil {
+				return dbFailure("history_read", rows.Err())
+			}
+			if seq+1 >= s.revision || seq == before {
+				break
+			}
 		}
-		if stoppedRequests[f.Request] {
-			continue
+		if seq+1 != s.revision {
+			return errors.New("history_head_mismatch")
 		}
-		if err := r.consume(a, f, n, parent); err != nil {
-			return fmt.Errorf("history seq %d: %w", n, err)
+		if seq == 0 {
+			return nil
 		}
-	}
-	if rows.Err() != nil {
-		return dbFailure("history_read", rows.Err())
-	}
-	if seq+1 != s.revision {
-		return errors.New("history_head_mismatch")
-	}
-	if seq == 0 {
-		return nil
-	}
-	if head != seq+1 {
-		return errors.New("history_head_invalid")
-	}
-	if r.call != nil {
-		var safe bool
-		if err := s.pool.QueryRow(ctx, "select run.unsent_call($1,$2)", r.request, r.call.Call).Scan(&safe); err != nil {
-			return dbFailure("unsent_check", err)
+		if head != seq+1 {
+			return errors.New("history_head_invalid")
 		}
-		if safe {
-			s.unsent = r.call
-			r.call = nil
-			r.request = ""
+		if r.call != nil {
+			var safe bool
+			if err := tx.QueryRow(ctx, "select run.unsent_call($1,$2)", r.request, r.call.Call).Scan(&safe); err != nil {
+				return dbFailure("unsent_check", err)
+			}
+			if safe {
+				s.unsent = r.call
+				r.call = nil
+				r.request = ""
+			}
 		}
-	}
-	return r.finish(a, watermarks)
+		return r.finish(a, watermarks)
+	})
 }
 
 // DMs owns the bounded runtime pool in the customer process. Picking and
 // admission are distinct transactions. No HTTP caller selects an event.
 type DMs struct {
-	startMultiply StartMultiply
-	callbacks     sync.WaitGroup
-	signalRoom    func(string)
-	pool          *pgxpool.Pool
-	model         ModelInterface
-	policy        Dispatch
-	account       string
-	frames        bool
+	delegationReady bool
+	captureChild    ChildReader
+	childReady      bool
+	inspectReady    bool
+	startMultiply   StartMultiply
+	callbacks       sync.WaitGroup
+	signalRoom      func(string)
+	pool            *pgxpool.Pool
+	model           ModelInterface
+	policy          Dispatch
+	account         string
+	frames          bool
 }
 
 func OpenDMs(ctx context.Context, d *Database, model ModelInterface, frames bool, signalRoom func(string)) (*DMs, error) {
@@ -361,7 +376,12 @@ func OpenDMs(ctx context.Context, d *Database, model ModelInterface, frames bool
 		p.Close()
 		return nil, dbFailure("dm_connection", err)
 	}
-	return &DMs{signalRoom: signalRoom, pool: p, model: model, policy: d.policy, account: DevAccount(key), frames: frames, startMultiply: d.AsyncMultiply}, nil
+	var childReady, inspectReady, delegationReady bool
+	if err = p.QueryRow(ctx, "select to_regprocedure('run.reap_child()') is not null,to_regprocedure('app.start_inspection(uuid,text,jsonb)') is not null,to_regprocedure('app.reap_delegations()') is not null").Scan(&childReady, &inspectReady, &delegationReady); err != nil {
+		p.Close()
+		return nil, dbFailure("child_schema", err)
+	}
+	return &DMs{delegationReady: delegationReady, inspectReady: inspectReady, captureChild: d.CaptureChild, childReady: childReady, signalRoom: signalRoom, pool: p, model: model, policy: d.policy, account: DevAccount(key), frames: frames, startMultiply: d.AsyncMultiply}, nil
 }
 func (d *DMs) Close()          { d.callbacks.Wait(); d.pool.Close() }
 func (d *DMs) Account() string { return d.account }
@@ -373,7 +393,7 @@ func (d *DMs) Process(ctx context.Context) error {
 	var event *string
 	var generation int64
 	var reason string
-	err := s.pool.QueryRow(ctx, `select event_id::text,generation,reason from run.pick(null,$1,$2::jsonb||'{"DM":true}')`, s.worker, s.policy).Scan(&event, &generation, &reason)
+	err := s.pool.QueryRow(ctx, `select event_id::text,generation,reason from run.pick(null,$1,$2::jsonb||'{"DM":true,"TurnVersion":2}')`, s.worker, s.policy).Scan(&event, &generation, &reason)
 	if err != nil {
 		return dbFailure("dm_claim", err)
 	}
@@ -384,20 +404,23 @@ func (d *DMs) Process(ctx context.Context) error {
 	var data []byte
 	err = s.pool.QueryRow(ctx, "select * from run.admit_dm($1,$2,$3,$4)", *event, s.worker, generation, d.account).Scan(&s.run, &s.root, &s.generation, &s.revision, &a.sessionID, &data)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return errors.New("dm_authority_changed")
+		// 未准入也可能是让位给已排队的私聊，具体原因由持久事件记录。
+		return errors.New("dm_not_admitted")
 	}
 	if err != nil {
 		return dbFailure("dm_admit", err)
 	}
 	var m dmManifest
-	if json.Unmarshal(data, &m) != nil || m.Source.Session != a.sessionID || m.Source.ID == "" {
+	if json.Unmarshal(data, &m) != nil || m.Source.Session != a.sessionID || m.Source.ID == "" || len(m.Sources) == 0 || m.IndexText == "" || m.TurnText == "" {
 		return errors.Join(errors.New("invalid_dm_manifest"), s.end("failed"))
 	}
 	// Admission already committed the input. Use a fresh in-memory projection
 	// without re-submitting it through the developer queue.
 	s.notify = func() { d.signalRoom(m.Source.Room) }
 	defer s.notify()
-	m.frames = d.frames && !m.Planning && !m.Work && !m.Resume && m.Target == ""
+	// 群先核完整 SendMessage，再决定是否为独立 Pass，避免发布半个词。
+	m.frames = d.frames && !m.Source.Group && !m.Planning && !m.Work && !m.Resume && m.Target == "" &&
+		(m.Decision || len(m.groupChoices()) == 0)
 	m.host = d
 	a.store, a.dm, a.inputKey = s, &m, m.Source.ID
 	a.tool, a.toolsEnabled = m.sendTool(), true
@@ -457,6 +480,27 @@ func (d *DMs) finishPrediction(rid, worker string, proof map[string]any, questio
 	_, err := d.pool.Exec(ctx, "select app.finish_prediction($1,$2,$3,$4,$5)", rid, worker, proof, optional(question), reason)
 	if err != nil {
 		return dbFailure("prediction_receipt", err)
+	}
+	return nil
+}
+
+func (s *historyStore) contextWindow(ctx context.Context) (contextWindow, error) {
+	var raw []byte
+	var w contextWindow
+	if err := s.pool.QueryRow(ctx, "select run.read_context($1,$2,$3)", s.run, s.worker, s.generation).Scan(&raw); err != nil {
+		return w, dbFailure("read_context", err)
+	}
+	if raw != nil && (json.Unmarshal(raw, &w) != nil || len(w.Digest) != 64 || len(w.Messages)%2 != 0 || len(w.Prefix) > 1) {
+		return w, errors.New("invalid_context_material")
+	}
+	return w, nil
+}
+
+func (s *historyStore) installPrefix(ctx context.Context, req, text string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.pool.Exec(ctx, "select run.install_prefix($1,$2,$3,$4,$5,$6)", s.run, s.worker, s.generation, s.revision, req, text); err != nil {
+		return dbFailure("install_prefix", err)
 	}
 	return nil
 }

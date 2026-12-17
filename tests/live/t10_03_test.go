@@ -162,7 +162,11 @@ func consumeAfterRestart(t *testing.T) {
 	worker := random()[:32]
 	var event, rid string
 	var gen, epoch int64
-	check(t, r.QueryRow(ctx, `select event_id,generation from run.pick(null,$1,$2::jsonb||'{"DM":true}')`, worker, cfg.Dispatch).Scan(&event, &gen))
+	// 旧程序不能带走待恢复任务。
+	if _, err := r.Exec(ctx, `select * from run.pick(null,$1,$2::jsonb||'{"DM":true}')`, worker, cfg.Dispatch); err == nil || !strings.Contains(err.Error(), "42501") {
+		t.Fatal("expected legacy claim rejection", err)
+	}
+	check(t, r.QueryRow(ctx, `select event_id,generation from run.pick(null,$1,$2::jsonb||'{"DM":true,"TurnVersion":2}')`, worker, cfg.Dispatch).Scan(&event, &gen))
 	check(t, r.QueryRow(ctx, "select rid,run_gen from run.admit_dm($1,$2,$3,$4)", event, worker, gen, account).Scan(&rid, &epoch))
 	op := fixture(t, "select operation_key from run.effects where current_approval_id='"+aid+"'")
 	consume := func() string {

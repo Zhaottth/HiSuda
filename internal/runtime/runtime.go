@@ -77,7 +77,15 @@ func (s *historyStore) end(action string) error {
 func (s *historyStore) watch(scope *CancellationScope) func() {
 	ctx, cancel := context.WithCancel(context.Background())
 	listener := make(chan struct{})
-	go func() { defer close(listener); s.listen(ctx, scope, s.run, s.generation) }()
+	go func() {
+		defer close(listener)
+		if s.child {
+			// 子任务不常驻占用连接，满载时主会话仍可控制任务。
+			s.watchChild(ctx, scope)
+			return
+		}
+		s.listen(ctx, scope, s.run, s.generation)
+	}()
 	done := make(chan struct{})
 	stopped := make(chan struct{})
 	go func() {
@@ -152,6 +160,7 @@ var errModelQueue = errors.New("queued: model_capacity")
 type attempt struct {
 	op              string
 	rev, generation int64
+	childModel      *ModelSpec
 }
 
 func (s *historyStore) prepare(ctx context.Context, id, call string, args map[string]any) (attempt, error) {
@@ -188,6 +197,13 @@ func (s *historyStore) transition(ctx context.Context, x *attempt, state string,
 	}
 	defer tx.Rollback(context.Background())
 	if state == "dispatching" {
+		// 子任务准备和占用模型槽原子提交。没有槽时一起回滚，原身份可以安全排队。
+		if spec := x.childModel; spec != nil {
+			args := map[string]any{"schema_version": 1, "spec": spec}
+			if e := tx.QueryRow(ctx, "select run.prepare_effect($1,$2,$3,$4,$5,null,$6)", s.run, s.worker, s.generation, x.op, spec.RequestID, args).Scan(&x.rev); e != nil {
+				return dbFailure("child_prepare", e)
+			}
+		}
 		err = tx.QueryRow(ctx, "select run.begin_attempt($1,$2,$3,$4,$5,$6)", s.run, s.worker, s.generation, x.op, x.rev, s.policy).Scan(&x.generation)
 		if err == nil && x.generation < 0 {
 			if e := tx.Commit(ctx); e != nil {
@@ -263,17 +279,37 @@ func (s *historyStore) startModel(ctx context.Context, req *ModelRequest) (attem
 		req.spec = prev
 		req.spec.RunID = s.run
 	}
-	x, err = s.prepare(ctx, spec.RequestID, "", map[string]any{"spec": spec})
-	if err != nil {
-		return x, err
+	if s.child {
+		x.op = "model/" + spec.RequestID + "/"
+		x.childModel = &spec
+	} else {
+		x, err = s.prepare(ctx, spec.RequestID, "", map[string]any{"spec": spec})
+		if err != nil {
+			return x, err
+		}
 	}
-	err = s.transition(ctx, &x, "dispatching", nil, &fact{Kind: "control", Request: spec.RequestID, State: "request_started", Inputs: spec.InputIDs})
+	start := &fact{Kind: "control", Request: spec.RequestID, State: "request_started", Inputs: spec.InputIDs}
+	if spec.OutputMode == "context.compact" {
+		start = nil
+	} // maintenance is not adoption of the new input
+	err = s.transition(ctx, &x, "dispatching", nil, start)
 	return x, err
 }
 
-// A DM never loads the personal Main into the model projection. The committed
-// input is the entire permitted source set in this first customer boundary.
+// Optional closed exchanges are authorized separately from the current input.
 type dmManifest struct {
+	child           *childInput
+	Decision        bool
+	Silent          bool
+	Candidates      []string
+	Delegates       []string
+	RecipientDM     bool `json:"recipient_dm"`
+	ChatTokens      int  `json:"chat_tokens"`
+	Sources         []string
+	IndexText       string `json:"index_text"`
+	TurnText        string `json:"turn_text"`
+	BatchText       string `json:"batch_text"`
+	FileShare       string `json:"file_share"`
 	Planning        bool
 	ApprovedCall    ToolCall `json:"approved_call"`
 	ApprovedRequest string   `json:"approved_request"`
@@ -290,11 +326,15 @@ type dmManifest struct {
 	Release         string `json:"release_manifest"`
 	Source          struct {
 		ID                     string `json:"source"`
+		Group                  bool   `json:"personal_group"`
 		Session, Account, Room string
 	} `json:"request_source_manifest"`
 }
 
 func (m *dmManifest) project(spec *ModelSpec, history []Entry, tool ToolSpec) error {
+	if m.child != nil {
+		return m.child.project(spec, history)
+	}
 	if len(history) != 1 || history[0].InputID != m.Source.ID || history[0].Message != (Message{Role: "user", Content: m.Body}) ||
 		spec.Account != m.Source.Account || m.Audience == "" || m.Read == "" || m.Release == "" || (m.Planning && tool != registerPlan().spec || !m.Planning && !m.Work && tool != m.sendTool().spec || m.Work && (!tool.Async || tool.Name != "multiply_integers")) {
 		return errors.New("dm_source_mismatch")
@@ -304,8 +344,40 @@ func (m *dmManifest) project(spec *ModelSpec, history []Entry, tool ToolSpec) er
 	spec.ModelConfigVersion += "+responses-send-v1"
 	spec.SourceSnapshotRef, spec.RequestSourceManifestRef = m.Read, m.Release
 	spec.AudienceScopeRef, spec.ReleaseManifestRef = m.Audience, m.Release
-	spec.InputIDs = []string{m.Source.ID}
-	spec.Messages = []Message{history[0].Message}
+	// 当前输入由受理事务冻结。摘要与索引只进入动态尾部。
+	if !slices.Contains(m.Sources, m.Source.ID) {
+		return errors.New("missing_turn_anchor")
+	}
+	spec.InputIDs = slices.Clone(m.Sources)
+	user := history[0].Message
+	if !m.Resume && !m.Work && !m.Planning {
+		if m.Target == "" {
+			user.Content = m.TurnText
+		} else if len(m.Sources) > 1 {
+			user.Content = m.BatchText
+		}
+	}
+	spec.Messages = []Message{user}
+	if m.Decision {
+		if m.Target != "" || m.Work || m.Resume || m.Planning {
+			return errors.New("invalid_decision_scope")
+		}
+		if m.ChatTokens > 0 {
+			// 确认上轮方案时，子会话只获得任务简述和本轮原文。
+			tool.Description += " Ask for missing details with no actions. For confirmed plans put the topic and changes in task_description. Deliver page text without claiming file creation. Set target_bot_id only on explicit delegation."
+			if m.RecipientDM {
+				tool.Description += " Match named bots via delegate_names. For direct contact or greetings from another bot, use start with target_bot_id and delivery=recipient_dm and tell the user where to expect it. Use delivery=origin for delegated help or a reply here."
+			} else {
+				tool.Description += " Return results here."
+			}
+		}
+		if len(m.Delegates) > 0 {
+			tool.Description += " For explicit delegation use start with target_bot_id to call DelegateBot."
+		}
+		if err := m.scopeDecision(&tool); err != nil {
+			return err
+		}
+	}
 	spec.ToolSpecs = []ToolSpec{tool}
 	if m.Planning {
 		spec.OutputMode = "task_plan"
@@ -317,17 +389,19 @@ func (m *dmManifest) project(spec *ModelSpec, history []Entry, tool ToolSpec) er
 		if m.Context == "" {
 			return errors.New("missing_task_observation")
 		}
-		spec.Messages = append(spec.Messages, Message{Role: "user", Content: m.Context})
+		spec.Messages = append(spec.Messages, Message{Role: "user", Content: m.Context + "\n" + m.IndexText})
 	}
 	if m.frames {
 		if m.Prompt == "" {
 			return errors.New("missing_frame_protocol")
 		}
 		spec.OutputMode = "publish_frames"
-		spec.ModelConfigVersion = DevVersion
+		if !m.Decision {
+			spec.ModelConfigVersion = DevVersion
+			spec.ToolSpecs = nil
+		}
 		spec.ResponseSchema = spec.RequestID
-		spec.ToolSpecs = nil
-		spec.Messages = []Message{{Role: "system", Content: strings.ReplaceAll(m.Prompt, "STREAM_KEY", spec.RequestID)}, history[0].Message}
+		spec.Messages = []Message{{Role: "system", Content: strings.ReplaceAll(m.Prompt, "STREAM_KEY", spec.RequestID)}, user}
 	}
 	return nil
 }
@@ -414,6 +488,10 @@ type ProcessResult struct {
 }
 
 func (a *AgentState) startWork(ctx context.Context, end ModelEnd) error {
+	// 历史算式只在测试显式注入处理器后可运行。工作会话绝不回落到聊天工具。
+	if a.dm == nil || a.dm.host == nil || a.dm.host.startMultiply == nil || a.dm.child != nil {
+		return errors.New("sample_worker_disabled")
+	}
 	s, c := a.store, end.Call
 	args, ok := decodeFactors(c.Arguments)
 	if !ok || c.Name != a.tool.spec.Name {

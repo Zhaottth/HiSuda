@@ -39,7 +39,22 @@ func (c *customers) messages(w http.ResponseWriter, r *http.Request, token []byt
 		reply(w, 200, result)
 		return
 	}
-	if r.Method == "GET" && len(parts) == 4 {
+	search := r.Method == "POST" && len(parts) == 5 && parts[4] == "search"
+	if r.Method == "GET" && len(parts) == 4 || search {
+		var query struct {
+			Version int
+			Term    string
+		}
+		if search {
+			if !decode(w, r, &query, "version", "term") {
+				return
+			}
+			query.Term = strings.TrimSpace(query.Term)
+			if query.Version != 1 || query.Term == "" || len(query.Term) > 256 || strings.ContainsRune(query.Term, 0) {
+				reject(w, 422, "invalid_search")
+				return
+			}
+		}
 		var marker, after any
 		if len(r.Header.Values("Snapshot-Cursor"))+len(r.Header.Values("After-Seq")) > 0 {
 			cursor := r.Header.Get("Snapshot-Cursor")
@@ -51,6 +66,9 @@ func (c *customers) messages(w http.ResponseWriter, r *http.Request, token []byt
 			marker, after = cursor, n
 		}
 		err := pgx.BeginTxFunc(r.Context(), c.db, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
+			if search {
+				return tx.QueryRow(r.Context(), "select app.search_messages($1,$2,$3,$4,$5)", token, parts[2], query.Term, marker, after).Scan(&result)
+			}
 			return tx.QueryRow(r.Context(), "select app.room_feed($1,$2,$3,null,$4)", token, parts[2], marker, after).Scan(&result)
 		})
 		if err != nil {
@@ -73,11 +91,16 @@ func (c *customers) messages(w http.ResponseWriter, r *http.Request, token []byt
 		return
 	}
 	var in struct {
-		Version int
-		Body    string
-		Parent  *string `json:"reply_to_id"`
+		Version  int
+		Body     string
+		Parent   *string  `json:"reply_to_id"`
+		Mentions []string `json:"mentions"`
 	}
-	if !decode(w, r, &in, "version", "body", "reply_to_id?") {
+	if !decode(w, r, &in, "version", "body", "reply_to_id?", "mentions?") {
+		return
+	}
+	if len(in.Mentions) > 24 || !validBots(in.Mentions) {
+		reject(w, 422, "invalid_mentions")
 		return
 	}
 	if in.Version != 1 || (in.Parent != nil && !uuid.MatchString(*in.Parent)) || strings.TrimSpace(in.Body) == "" || len(in.Body) > runtime.MaxInputBytes || strings.ContainsRune(in.Body, 0) {
@@ -88,7 +111,14 @@ func (c *customers) messages(w http.ResponseWriter, r *http.Request, token []byt
 	if c.dm != nil {
 		account = c.dm.Account()
 	}
-	if err := c.db.QueryRow(r.Context(), "select app.accept_message($1,$2,$3,$4,$5,$6,$7)", token, parts[2], r.Header.Get("Idempotency-Key"), in.Body, account, c.policy.Queue, in.Parent).Scan(&result); err != nil {
+	// 私聊沿用原合同。群可传空数组表示交由房间按登记名解析。
+	query := "select app.accept_message($1,$2,$3,$4,$5,$6,$7)"
+	args := []any{token, parts[2], r.Header.Get("Idempotency-Key"), in.Body, account, c.policy.Queue, in.Parent}
+	if in.Mentions != nil {
+		query = "select app.accept_message($1,$2,$3,$4,$5,$6,$7,$8)"
+		args = append(args, in.Mentions)
+	}
+	if err := c.db.QueryRow(r.Context(), query, args...).Scan(&result); err != nil {
 		failure(w, err)
 		return
 	}
@@ -353,7 +383,7 @@ func (c *customers) task(w http.ResponseWriter, r *http.Request, token []byte, p
 			failure(w, e)
 			return
 		}
-	} else if r.Method == "POST" && len(parts) == 4 && (parts[3] == "pause" || parts[3] == "resume" || parts[3] == "cancel") {
+	} else if r.Method == "POST" && len(parts) == 4 && (parts[3] == "pause" || parts[3] == "resume" || parts[3] == "cancel" || parts[3] == "totop") {
 		var in struct {
 			Version  int
 			Expected int64  `json:"expected_revision"`

@@ -277,3 +277,48 @@
     transform: translate(2px, -4px) scale(0.93);
   }
 }
+
+/* 只给刚产生的交互反馈。减少动态时直接显示静态表情。 */
+.avatar[data-feedback] .gaze,
+.avatar .feedback-dots { opacity: 0; }
+.avatar[data-motion][data-feedback] :is(.avatar-pose,.avatar-blink,.avatar-face,.avatar-skin) {
+  animation: none;
+  transform: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .avatar[data-feedback] .mascot {
+    transform-box: view-box;
+    transform-origin: 24px 36px;
+    animation: feedback-nod 2.55s ease-in-out;
+  }
+  .avatar[data-feedback="sad"] .mascot,
+  .avatar[data-feedback="curious"] .mascot { animation-name: feedback-tilt; }
+  .avatar[data-feedback="laugh"] .mascot,
+  .avatar[data-feedback="cheer"] .mascot { animation-name: feedback-hop; }
+  .feedback-dots { animation: feedback-wait .56s ease-out; }
+  .feedback-dots circle { animation: feedback-wave .32s ease-in-out alternate 2; }
+  .feedback-dots circle:nth-child(2) { animation-delay: 75ms; }
+  .feedback-dots circle:nth-child(3) { animation-delay: 150ms; }
+  .feedback-face { animation: feedback-show .64s ease-in both; }
+  .avatar[data-feedback] .joy-heart { animation-delay: .48s; }
+}
+@keyframes feedback-wait { 0%, 78% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes feedback-wave { to { transform: translateY(-2px); } }
+@keyframes feedback-show { 0%, 80% { opacity: 0; } 100% { opacity: 1; } }
+@keyframes feedback-nod {
+  16% { transform: translateY(1px) scale(1.03,.92); }
+  27% { transform: translateY(-3px) rotate(-9deg); }
+  44% { transform: rotate(6deg); }
+  70% { transform: rotate(-5deg); }
+}
+@keyframes feedback-tilt {
+  20% { transform: rotate(-5deg); }
+  39%, 60% { transform: translateY(1.6px) rotate(13deg) scale(1,.93); }
+  76% { transform: rotate(7deg); }
+}
+@keyframes feedback-hop {
+  17%, 38%, 56% { transform: scale(1.05,.91); }
+  27% { transform: translateY(-4px) rotate(-12deg); }
+  47% { transform: translateY(-2.6px) rotate(9deg); }
+  68%, 81% { transform: translateY(-1px) rotate(-8deg); }
+}

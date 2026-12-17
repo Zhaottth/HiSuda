@@ -20,6 +20,7 @@ import {
 import type { Bot } from "./types";
 import { readLocalText } from "./DraftImport";
 import "./library.css";
+import { StoredFiles } from "./Files";
 
 export type Item = {
   id: string;
@@ -104,6 +105,8 @@ export function useMaterials() {
 export type Materials = ReturnType<typeof useMaterials>;
 
 export function Library({
+  signal,
+  bots,
   materials,
   onRemove,
   visible,
@@ -112,6 +115,8 @@ export function Library({
   unread,
   resume,
 }: {
+  signal: AbortSignal;
+  bots: Bot[];
   materials: Materials;
   onRemove: (id: string) => void;
   visible: boolean;
@@ -267,6 +272,7 @@ export function Library({
             空间 / <b>{folder}</b>
           </button>
         )}
+        {!folder && category === "全部" && <StoredFiles signal={signal} bots={bots} term={term} />}
         {findFolders.length > 0 && (
           <section>
             <h2>空间</h2>
@@ -283,7 +289,7 @@ export function Library({
           </section>
         )}
         <section>
-          <h2>你的资料</h2>
+          <h2>本页资料</h2>
           {noResults && (
             <div className="lib-empty">
               <FolderOpen size={31} />
@@ -294,11 +300,11 @@ export function Library({
                     ? "还没有收藏"
                     : category === "图像"
                       ? "还没有图像"
-                      : "还没有资料"}
+                      : "还没有本页资料"}
               </b>
               {!term && (
                 <button onClick={() => setPanel("create")} disabled={busy}>
-                  添加文件
+                  添加到本页
                 </button>
               )}
             </div>
@@ -345,7 +351,7 @@ export function Library({
             ))}
           </div>
         </section>
-        <p className="lib-note">仅保留在本页，刷新或退出后清空。文件不会上传。</p>
+        <p className="lib-note">本页资料不会上传，刷新或退出后清空。</p>
       </div>
       {panel && (
         <dialog

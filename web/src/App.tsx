@@ -62,6 +62,18 @@ import { subscribe } from "./events";
 import type { Bot, Room, Preferences, Snapshot } from "./types";
 import { useNearbyGaze } from "./useNearbyGaze";
 
+import { useGroupMentions } from "./Mentions";
+import { GroupSettings, NewGroup, usePersonalGroups, type Conversation } from "./GroupChat";
+
+const show = (bot: Bot): Look => {
+  const [shape, color, digest] = bot.avatar.split("/");
+  return {
+    photo: digest && /^[a-f0-9]{64}$/.test(digest) ? client.photo(bot.id, digest) : undefined,
+    shape: shapes.find((s) => s === shape) ?? "圆角方形",
+    color: (Object.keys(botColors) as BotColor[]).find((c) => c === color) ?? "晴空蓝",
+  };
+};
+
 const small = matchMedia("(max-width: 740px)");
 const channels = new BroadcastChannel("hisuda-session");
 const states = {
@@ -233,9 +245,11 @@ function Workspace({
   logout: () => void;
 }) {
   const [bots, setBots] = useState(initial);
+  const personal = usePersonalGroups(bots, show, signal, expired);
+  const conversations = personal.items;
   const [selected, select] = useState<string | undefined>(() => {
     const room = new URLSearchParams(location.hash.slice(1)).get("room") ?? history.state?.room;
-    return initial.find((bot) => bot.default_dm_id === room)?.default_dm_id;
+    return typeof room === "string" && room ? room : undefined;
   });
   useLayoutEffect(() => {
     if (location.hash.startsWith("#room=")) {
@@ -267,14 +281,20 @@ function Workspace({
     (b) =>
       b.id === preferences?.primary_bot_id && rooms[b.default_dm_id]?.connection !== "forbidden",
   );
-  const chosen = bots.find((b) => b.default_dm_id === selected);
+  const chosen = conversations.find((b) => b.default_dm_id === selected);
   const [folded, fold] = useState(false);
-  const active = !preferences || library || (narrow && (inbox || settings)) ? undefined : (chosen ?? primary);
+  const active = !preferences || (selected && !chosen) || library || (narrow && (inbox || settings)) ? undefined : (chosen ?? primary);
   const needsChoice =
     !!preferences &&
     !primary &&
     bots.some((b) => rooms[b.default_dm_id]?.connection !== "forbidden");
   const current = active?.default_dm_id;
+  // 新回复可能同时完成了建群。只读最新列表，不从聊天正文触发任何操作。
+  const latest = current && active ? rooms[current]?.snapshot?.messages.at(-1) : undefined;
+  const lastReply = latest?.sender_kind === "bot" && latest.state === "published" ? latest.id : undefined;
+  useEffect(() => {
+    if (lastReply && personal.enabled) void personal.refresh();
+  }, [lastReply, personal.enabled, personal.refresh]);
   const reduced = preferences?.reduce_motion === true;
   useNearbyGaze(current, settings || !!dialog || needsChoice, reduced);
   const [saving, setSaving] = useState(false);
@@ -300,8 +320,12 @@ function Workspace({
     };
   }, [loadPreferences]);
   useEffect(() => {
-    if (active && !chosen) select(active.default_dm_id);
-  }, [active, chosen]);
+    if (selected && !chosen && !personal.loading) {
+      warn("会话不存在或已无权访问。");
+      select(undefined);
+      setInbox(true);
+    } else if (active && !chosen) select(active.default_dm_id);
+  }, [active, chosen, selected, personal.loading]);
 
   async function update(changes: Parameters<typeof client.preferences>[1]) {
     if (saving || !preferences) return;
@@ -384,8 +408,18 @@ function Workspace({
     }
   }, [signal, expired, loadPreferences]);
 
+  // 主动刷新会清空快照，更新搭档列表时需要重连。群轮次和额度变化无需重连。
+  const roomKeys = JSON.stringify(conversations.map(c => c.default_dm_id));
   useEffect(() => {
-    const stops = bots.map(({ default_dm_id: id }) =>
+    const ids: string[] = JSON.parse(roomKeys);
+    const keep = new Set(ids);
+    function retain<T>(values: Record<string, T>) {
+      if (Object.keys(values).every(id => keep.has(id))) return values;
+      return Object.fromEntries(Object.entries(values).filter(([id]) => keep.has(id)));
+    }
+    setRooms(retain);
+    setDrafts(retain);
+    const stops = ids.map(id =>
       subscribe(
         id,
         id !== current,
@@ -407,7 +441,7 @@ function Workspace({
       ),
     );
     return () => stops.forEach((stop) => stop());
-  }, [bots, current, signal, expired]);
+  }, [roomKeys, bots, current, signal, expired]);
 
   if (!preferences && !preferenceError)
     return (
@@ -415,7 +449,7 @@ function Workspace({
         正在同步会话…
       </p>
     );
-  const visibleUnread = bots.flatMap((bot) => {
+  const visibleUnread = conversations.flatMap((bot) => {
     const id = bot.default_dm_id;
     const snapshot = rooms[id]?.snapshot;
     return snapshot &&
@@ -439,18 +473,11 @@ function Workspace({
     if (library) return history.back();
     navigate("library");
   }
-  const editingBot = dialog === "primaryLook" ? primary : active;
+  const editingBot = dialog === "primaryLook" ? primary : active && !("group" in active) ? active : undefined;
   function updated(bot: Bot) {
     setBots((prev) => prev.map((b) => (b.id === bot.id && b.revision < bot.revision ? bot : b)));
   }
-  const show = (bot: Bot): Look => {
-    const [shape, color, digest] = bot.avatar.split("/");
-    return {
-      photo: digest && /^[a-f0-9]{64}$/.test(digest) ? client.photo(bot.id, digest) : undefined,
-      shape: shapes.find((s) => s === shape) ?? "圆角方形",
-      color: (Object.keys(botColors) as BotColor[]).find((c) => c === color) ?? "晴空蓝",
-    };
-  };
+
   return (
     <div
       data-folded={(folded && !narrow) || undefined}
@@ -467,7 +494,8 @@ function Workspace({
         navigate={navigate}
         library={library}
         openLibrary={openLibrary}
-        bots={bots}
+        bots={conversations}
+        newGroup={personal.enabled && <NewGroup bots={bots} signal={signal} refresh={personal.refresh} enter={enter}/>}
         signal={signal}
         expired={expired}
         renamed={updated}
@@ -492,6 +520,8 @@ function Workspace({
         </p>
       )}
       <Library
+        signal={signal}
+        bots={bots}
         materials={materials}
         onRemove={groups.unlink}
         visible={library}
@@ -510,13 +540,21 @@ function Workspace({
           <p className="hello">选择或创建一位搭档开始私聊</p>
         </main>
       )}
-      {bots.map((bot) => {
+      {conversations.map((bot) => {
         const id = bot.default_dm_id;
         return (
           <Chat
             key={id}
             bot={bot}
             primary={bot === primary}
+            onArchived={() => {
+              if (primary && !small.matches) enter(primary.default_dm_id);
+              else {
+                history.replaceState({ inbox: true }, "");
+                select(undefined);
+                setInbox(true);
+              }
+            }}
             openLibrary={openLibrary}
             goPrimary={primary && primary !== bot ? () => enter(primary.default_dm_id) : undefined}
             sidebar={narrow ? undefined : !folded}
@@ -527,7 +565,7 @@ function Workspace({
             preferences={preferences}
             draft={drafts[id] ?? ""}
             edit={(text) => setDrafts((prev) => ({ ...prev, [id]: text }))}
-            makePrimary={!saving && bot !== primary ? async () => {
+            makePrimary={!saving && !("group" in bot) && bot !== primary ? async () => {
               if (confirm("将“" + bot.name + "”设为主搭档？以后从手机图标打开，会先来这里。"))
                 await update({ primary_bot_id: bot.id });
             } : undefined}
@@ -536,7 +574,7 @@ function Workspace({
             room={rooms[id]}
             signal={signal}
             expired={expired}
-            look={show(bot)}
+            look={"group" in bot ? undefined : show(bot)}
             dark={dark}
             back={back}
             customize={() => open("look")}
@@ -685,6 +723,7 @@ function Workspace({
 }
 
 function Chat({
+  onArchived,
   primary,
   openLibrary,
   goPrimary,
@@ -710,7 +749,8 @@ function Chat({
   refresh,
   confirmed,
 }: Session & {
-  bot: Bot;
+  bot: Conversation;
+  onArchived: () => void;
   room?: Room;
   primary: boolean;
   openLibrary: () => void;
@@ -727,13 +767,14 @@ function Chat({
   menu: boolean;
   visible: boolean;
   back: () => void;
-  look: Look;
+  look?: Look;
   dark: boolean;
   customize: () => void;
   refresh: () => void;
   confirmed: (pos: number) => void;
 }) {
   const id = bot.default_dm_id;
+  const group = "group" in bot ? bot.group : undefined;
   const snapshot = room?.connection === "preview" ? undefined : room?.snapshot;
   const reading = useRef<Reading>({});
   const locate = useRef<((message: string) => void) | null>(null);
@@ -758,7 +799,7 @@ function Chat({
   }, [visible]);
   const [sending, setSending] = useState(false);
   const [uncertain, setUncertain] = useState(false);
-  const pending = useRef<{ key: string; body: string; reply?: string } | null>(null);
+  const pending = useRef<{ key: string; body: string; reply?: string; mentions?: string[] } | null>(null);
   const [reply, setReply] = useState<string>();
   const [requests, setRequests] = useState<Record<string, string>>({});
   const parent = reply && snapshot?.messages.find((m) => m.id === reply && m.state === "published");
@@ -772,8 +813,9 @@ function Chat({
   useEffect(() => {
     if (!visible || connection === "forbidden") setTool(undefined);
   }, [visible, connection]);
+  const mentions = useGroupMentions(group, field, draft, edit, !!group && visible && connection !== "forbidden" && !sending && !uncertain && !menu && !tool);
   const prediction = useComposerPrediction(
-    field, signal, preferences, visible && live && !uncertain && !menu && !audioInfo && !photoOpen &&
+    field, signal, preferences, !group && visible && live && !uncertain && !menu && !audioInfo && !photoOpen &&
       !reply && !tool && !details, snapshot?.messages.at(-1), draft, edit,
     () => !reading.current.id, expired,
   );
@@ -792,14 +834,20 @@ function Chat({
       touch.removeEventListener("change", measure);
     };
   }, [desktop, visible, connection]);
+  // Once the chip disappears a second tap can target the timeline below
+  // it. Keep focus only for a repeat at the original chip during acceptance.
+  const acceptedHint = useRef<DOMRect | null>(null);
+  function guardRepeat(event: React.MouseEvent) {
+    const bounds = acceptedHint.current;
+    if (!bounds || !event.detail || !compact || !prediction.guardClick() ||
+        event.clientX < bounds.left || event.clientX > bounds.right ||
+        event.clientY < bounds.top || event.clientY > bounds.bottom) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }
   const ghost = !compact && prediction.text;
   const canSend = live && !sending && draft.trim() !== "" && (!reply || !!parent || uncertain);
   const streaming = snapshot?.messages.some((m) => m.state === "streaming");
-  useEffect(() => {
-    if (notice !== "消息已受理") return;
-    const timer = window.setTimeout(() => warn(""), 1800);
-    return () => clearTimeout(timer);
-  }, [notice]);
   useEffect(() => {
     if (connection === "forbidden") {
       reading.current = {};
@@ -823,14 +871,14 @@ function Chat({
     if (!canSend || sendingNow.current) return;
     if (new TextEncoder().encode(draft).length > draftBytes)
       return warn("消息超过 1 KiB，请缩短后发送。");
-    const attempt = pending.current ?? { key: crypto.randomUUID(), body: draft, reply };
+    const attempt = pending.current ?? { key: crypto.randomUUID(), body: draft, reply, mentions: mentions.ids() };
     const committed = prediction.sending(attempt.body);
     sendingNow.current = true;
     pending.current = attempt;
     setSending(true);
     warn("");
     try {
-      const receipt = await client.send(id, attempt.body, attempt.key, signal, attempt.reply);
+      const receipt = await client.send(id, attempt.body, attempt.key, signal, attempt.reply, attempt.mentions);
       if (signal.aborted || pending.current !== attempt) return;
       pending.current = null;
       const { message_id, request_id } = receipt;
@@ -839,7 +887,6 @@ function Chat({
       setReply(undefined);
       setUncertain(false);
       edit("");
-      warn("消息已受理");
     } catch (error) {
       if (signal.aborted || pending.current !== attempt) return;
       const { status, message } = failure(error);
@@ -856,7 +903,7 @@ function Chat({
 
   if (!visible) return null;
   const toggleDetails = () => showDetails((opened) => !opened);
-  const camera = !desktop && !draft.trim() && !sending && !uncertain;
+  const camera = !group && !desktop && !draft.trim() && !sending && !uncertain;
   const plus = (
     <button
       className="draft-tool"
@@ -873,7 +920,10 @@ function Chat({
       <main
         className="thread"
         data-primary={primary || undefined}
-        style={botAccent(look, dark)}
+        data-group={group ? true : undefined}
+        style={look && botAccent(look, dark)}
+        onMouseDownCapture={guardRepeat}
+        onClickCapture={guardRepeat}
         onTouchStart={(event) => {
           touch.current = event.touches.length === 1 ? event.touches[0] : null;
         }}
@@ -921,7 +971,9 @@ function Chat({
           </button>
           <div className="threadtitle">
             <h2>
-              <button
+              {"group" in bot ? (
+                <GroupSettings bot={bot} signal={signal} onArchived={onArchived} visible={visible}/>
+              ) : <button
                 className="facebutton"
                 aria-label={
                   bot.name + (primary ? " · 主搭档" : "") + (desktop ? " · 搭档详情" : " · 聊天操作")
@@ -943,7 +995,7 @@ function Chat({
                 {desktop && (
                   <ChevronRight className="title-chevron" size={16} aria-hidden="true" />
                 )}
-              </button>
+              </button>}
             </h2>
             <div className={"thread-meta" + (live && !streaming ? " sr-hint" : "")}>
               <small role="status">{streaming && live ? "正在接收" : states[connection]}</small>
@@ -959,7 +1011,7 @@ function Chat({
             >
               <Phone size={20} />
             </button>
-            {desktop ? (
+            {group ? (goPrimary && <button className="icon" aria-label="回主搭档" title="回主搭档" onClick={goPrimary}><Star size={19}/></button>) : desktop ? (
               <button
                 className="icon"
                 aria-label="更多聊天设置"
@@ -1003,8 +1055,7 @@ function Chat({
             onReply={
               sending || uncertain
                 ? undefined
-                : (message, emoji) => {
-                    if (emoji) edit(draft + emoji);
+                : (message) => {
                     setReply(message.id);
                     field.current?.focus({ preventScroll: true });
                   }
@@ -1020,7 +1071,7 @@ function Chat({
         {connection !== "forbidden" && (
           <div className="composewrap">
             <div role="status" className="feedback">
-              {sending ? "正在提交…" : notice}
+              {sending ? "发送中" : notice || (group?.quota && "仅你可见 · 本轮因额度不足结束")}
             </div>
             {reply && (
               <div className="reply-draft">
@@ -1074,26 +1125,31 @@ function Chat({
             {prediction.text && compact && (
               <div className="suggestion">
                 <button type="button" ref={prediction.hint} dir="auto" onMouseDown={e => e.preventDefault()}
-                  aria-label={"使用建议问题，填入草稿，" + prediction.text} onClick={prediction.accept}>
+                  aria-label={"使用建议问题，填入草稿，" + prediction.text} onClick={event => {
+                    const bounds = event.currentTarget.getBoundingClientRect();
+                    if (prediction.accept()) acceptedHint.current = bounds;
+                  }}>
                   {prediction.text}
                 </button>
                 <button type="button" aria-label="忽略建议" onClick={prediction.dismiss}><X size={16}/></button>
               </div>
             )}
             {prediction.text && <span role="status" className="prediction-alert">有下一句建议，可接受或忽略</span>}
+            {mentions.menu}
             <div className="composer">
               <div className="compose-line">
                 {desktop && plus}
                 <textarea
                   aria-label="消息"
+                  {...mentions.props}
                   dir="auto"
                   ref={field}
                   rows={1}
                   value={draft}
-                  placeholder={ghost || (desktop ? "发消息给 " + bot.name : "发消息…")}
+                  placeholder={ghost || (group ? "发消息，输入 @ 提及成员" : desktop ? "发消息给 " + bot.name : "发消息…")}
                   data-suggestion={ghost ? "true" : undefined}
-                  onCompositionStart={() => prediction.composition(true)}
-                  onCompositionEnd={() => prediction.composition(false)}
+                  onCompositionStart={e => { prediction.composition(true); mentions.composition(true, e.currentTarget); }}
+                  onCompositionEnd={e => { prediction.composition(false); mentions.composition(false, e.currentTarget); }}
                   onBeforeInput={prediction.changed}
                   onDrop={prediction.changed}
                   onPaste={prediction.changed}
@@ -1102,10 +1158,11 @@ function Chat({
                     prediction.changed();
                     setTool(undefined);
                     edit(event.target.value);
+                    mentions.sync(event.currentTarget);
                     warn("");
                   }}
                   onKeyDown={(event) => {
-                    if (prediction.key(event)) return;
+                    if (mentions.key(event) || prediction.key(event)) return;
                     if (
                       event.key === "Enter" &&
                       !event.shiftKey &&
@@ -1174,7 +1231,7 @@ function Chat({
           </div>
         </dialog>
       )}
-      {details && (
+      {details && look && !("group" in bot) && (
         <CompanionDetails
           bot={bot}
           primary={primary}

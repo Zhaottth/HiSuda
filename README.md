@@ -1,5 +1,27 @@
 # hisuda
 
+## 个人群聊开发分支
+
+2026-12-18，基于 `bc13c37`，使用 Goose 1–72。**个人群聊预览已通过人工验收（UI_APPROVED）。** 该分支按授权包含构建和运行所需的待验依赖，保留各项原验收状态。下方历史记录截至基线。
+
+- 私聊和个人群聊在同一会话列表。支持提及、消息接收状态、原消息表情和成员管理。主模型在单一 Go RunAgent 中判断意图，群名和稳定的群 ID 用于区分对话。
+- 预览中出现过首次拉人被拒、移人时两位搭档答复矛盾。已调整主模型的英文工具指令，受权时执行，无法执行自身移除时静默让位。服务端核对授权和成员版本后发布回执。用户确认修改后直接验收，修改后以受控模型回归，未再次付费实调。
+- T12.02 整卡及 T20.01 价格权益仍为 partial。T24.01、T24.02 仍为 blocked，首次体验六项交付未验。未验证真实多人渠道、设备画面、正式账单、核心短信或完整上下文。分支用于开发和复验，未部署。
+
+### 分支复验
+
+在独立导出的代码上使用 Go 1.27.5、`GOTOOLCHAIN=local`、`GOPROXY=off`、隔离 PostgreSQL 18.7 以及本机前端依赖。下列命令均退出 0。脚本自检不计入卡片结果。
+
+| 验证命令 | 结果 |
+| --- | --- |
+| `go build -mod=readonly ./...`、`go vet ./...`、`go test -count=1 ./internal/runtime ./internal/runtime/providers` | Windows 与 Linux 通过 |
+| `npm --prefix web run build` | 通过，lucide-react 的 use client 指令有打包警告 |
+| `bash tests/pg.sh go test -race -v -count=1 -run '^TestT1202$' ./...` | 17/17，含成员变更、消息回执、授权撤销和接续操作 |
+| `bash tests/pg.sh go test -v -count=1 -run '^TestT2001$/^pricing_entitlements$' ./...` | 23/23，含群额度、伪造、降级和撤权 |
+| `WEB_SESSION=groups WEB_REAL=0 bash tests/pg.sh go test -v -count=1 -run '^TestT1202$/^browser$' ./tests/live`，配合隔离测试会话运行 `npm --prefix web run test:e2e -- --grep '@T12.02'` | Chrome 1/1，含窄屏、提及、表情和群设置，服务端发布数量检查通过 |
+
+回退前停止新派发和计费，按原操作键核对未知结果及费用，保留历史迁移和回执。仅切回已验且不扩权的权益版本，禁止重复发送、执行或扣费。
+
 > **当前交付进度**：`V2-01`（T00.01–T02.01）`pass` · `V2-02`（T03.01–T04.02）`pass` · `V2-03`（T05.01–T05.03）`pass` · [V2-04](#v2-04-数据库与持久历史)（T06.01–03）`pass` · [V2-05](#v2-05-租约调度与恢复)（T07.01–04）开发域 `pass` · [V2-06](#v2-06-产品入口预算与身份)（T08.01、02、04、05）开发域 `pass` · **V2-07 验收 partial**（T09.01–03 已通过隔离开发域验收，T09.04 已实现，[浏览器界面已确认](docs/reports/V2-07.md#浏览器界面人工验收)，[付费私聊收信检查通过](docs/reports/V2-07.md#付费模型收信检查)，预测超时，真机触控按用户安排后移）。请勿从零重做已通过批次，详见 [AGENTS.md](AGENTS.md) 与下方各批记录。
 
 仅供本地开发。唯一命令入口是 `cmd/hisuda`。在仓库根目录用 PowerShell 运行，锁定本机 Go 1.27.5，不隐式下载工具链。

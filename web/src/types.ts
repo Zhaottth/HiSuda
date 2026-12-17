@@ -6,7 +6,27 @@ export type Bot = {
   avatar: string;
 };
 
+export type FileVersion = {
+  file_id: string;
+  version_id: string;
+  version: number;
+  current_version: boolean;
+  name: string;
+  media_type: string;
+  bytes: number;
+  sha256: string;
+  room_id: string | null;
+};
+
+export type FileList = { files: FileVersion[]; write: boolean; share_room: string | null };
+
 export type Message = {
+  sender_id?: string;
+  reactions?: { actor: string; emoji: string }[];
+  mentions?: string[];
+  via_bot?: string;
+  routed_to?: string;
+  file_share?: string;
   id: string;
   room_seq: number;
   room_id: string;
@@ -93,6 +113,8 @@ export type TaskProgress = {
   completed_steps: number;
   total_steps: number;
   steps: TaskStep[];
+  part_states?: string[];
+  output_truncated?: boolean;
 };
 
 export type Approval = {

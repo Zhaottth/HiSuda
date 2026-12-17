@@ -16,6 +16,7 @@ import (
 )
 
 type customers struct {
+	boxes            *boxEndpoint
 	dm               *runtime.DMs
 	messagesReady    chan struct{}
 	predictionsReady chan struct{}
@@ -23,6 +24,8 @@ type customers struct {
 	streams          chan struct{}
 	control, worker  *pgxpool.Pool
 	dir              *os.Root
+	volume           *os.Root
+	transfers        chan struct{}
 	policy           runtime.Dispatch
 	wake             chan struct{}
 	db               *pgxpool.Pool
@@ -41,8 +44,12 @@ func openCustomers(ctx context.Context, d *runtime.Database, p runtime.Dispatch,
 	if err != nil {
 		return nil, err
 	}
+	boxes, err := openBoxes()
+	if err != nil {
+		return nil, err
+	}
 	path := os.Getenv("HISUDA_PROBE_DIR")
-	if path != "" {
+	if path != "" || boxes != nil {
 		// Keep a normal customer connection available even if both background loops are waiting on SQL.
 		if cfg.MaxConns < 2 {
 			return nil, errors.New("probe_requires_two_app_connections")
@@ -66,21 +73,31 @@ func openCustomers(ctx context.Context, d *runtime.Database, p runtime.Dispatch,
 		db.Close()
 		return nil, errors.New("control_pool")
 	}
-	c := &customers{db: db, streams: make(chan struct{}, 32), control: control, passwords: make(chan struct{}, 2), policy: p, wake: make(chan struct{}, 1)}
-	if path != "" {
+	c := &customers{boxes: boxes, db: db, streams: make(chan struct{}, 32), control: control, passwords: make(chan struct{}, 2), policy: p, wake: make(chan struct{}, 1)}
+	if path != "" || boxes != nil {
 		c.worker, err = pgxpool.NewWithConfig(ctx, cfg.Copy())
 		if err != nil {
 			control.Close()
 			db.Close()
 			return nil, errors.New("product_pool")
 		}
-		c.dir, err = probeRoot(path)
+		if path != "" {
+			c.dir, err = probeRoot(path)
+		}
 		if err != nil {
 			c.worker.Close()
 			control.Close()
 			db.Close()
 			return nil, err
 		}
+	}
+	if volume := os.Getenv("HISUDA_FILE_VOLUME"); volume != "" {
+		c.volume, err = openVolume(volume)
+		if err != nil {
+			c.close()
+			return nil, err
+		}
+		c.transfers = make(chan struct{}, 4)
 	}
 	if mode != "" {
 		c.predictionsReady = make(chan struct{}, 1)
@@ -131,6 +148,10 @@ func cookie(token string, age int) *http.Cookie {
 }
 
 func (c *customers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == "POST" && r.URL.Path == "/api/webhooks/automation" {
+		c.automationWebhook(w, r)
+		return
+	}
 	if r.Header.Get("Authorization") != "" || (r.Method != "GET" || r.Header.Get("Origin") != "") && (len(r.Header.Values("Origin")) != 1 || r.Header.Get("Origin") != "https://localhost:8000") {
 		reject(w, 403, "origin_rejected")
 		return
@@ -172,7 +193,33 @@ func (c *customers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token := digest(cookies[0].Value)
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
 	w.Header().Set("Cache-Control", "no-store")
+	switch r.Method + " " + r.URL.Path {
+	case "GET /api/catalog/plans", "GET /api/billing/entitlements", "GET /api/billing/quotas", "POST /api/skydive/sessions":
+		c.pricing(w, r, token)
+		return
+	}
+	if r.Method == "POST" && len(parts) == 4 && parts[0] == "api" && parts[1] == "automations" && uuid.MatchString(parts[2]) && parts[3] == "disable" {
+		c.disableRule(w, r, token, parts[2])
+		return
+	}
+	if r.Method == "POST" && r.URL.Path == "/api/automations" {
+		c.automation(w, r, token)
+		return
+	}
+	if (r.Method == "POST" || r.Method == "GET") && r.URL.Path == "/api/groups" {
+		c.group(w, r, token, "")
+		return
+	}
+	if r.Method == "POST" && len(parts) == 4 && parts[0] == "api" && parts[1] == "groups" && uuid.MatchString(parts[2]) && parts[3] == "changes" {
+		c.changeGroup(w, r, token, parts[2])
+		return
+	}
+	if r.Method == "POST" && len(parts) == 4 && parts[0] == "api" && parts[1] == "rooms" && uuid.MatchString(parts[2]) && parts[3] == "reactions" {
+		c.group(w, r, token, parts[2])
+		return
+	}
 	if r.URL.Path == "/api/account" && (r.Method == "GET" || r.Method == "PATCH") {
 		c.preferences(w, r, token)
 		return
@@ -194,7 +241,18 @@ func (c *customers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(w, 200, map[string]any{"version": 1, "revoked": true})
 		return
 	}
-	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
+	if len(parts) >= 2 && parts[0] == "api" && parts[1] == "boxes" {
+		c.boxCommand(w, r, token, parts[2:])
+		return
+	}
+	if len(parts) >= 2 && parts[0] == "api" && parts[1] == "devices" {
+		c.devices(w, r, token, parts[2:])
+		return
+	}
+	if len(parts) >= 3 && parts[0] == "api" && parts[1] == "files" {
+		c.files(w, r, token, parts[2:])
+		return
+	}
 	if len(parts) == 4 && parts[0] == "api" && parts[1] == "rooms" && uuid.MatchString(parts[2]) && parts[3] == "composer-predictions" && r.Method == "POST" {
 		c.requestPrediction(w, r, token, parts[2])
 		return
@@ -204,6 +262,10 @@ func (c *customers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if (len(parts) == 3 || len(parts) == 4) && parts[0] == "api" && uuid.MatchString(parts[2]) {
+		if parts[1] == "tasks" && len(parts) == 4 && parts[3] == "changes" && r.Method == "POST" {
+			c.changeChoice(w, r, token, parts[2])
+			return
+		}
 		if parts[1] == "tasks" {
 			c.task(w, r, token, parts)
 			return

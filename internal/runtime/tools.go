@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -251,7 +252,32 @@ func registerSendMessage(audience string) registeredTool {
 
 func (a *AgentState) sendMessage(ctx context.Context, end ModelEnd) error {
 	call := end.Call
-	if call.Name != "SendMessage" || a.tool.spec.Target != a.dm.Audience {
+	// 原始调用已密封，仍由发布事务复核。仅对本地参数校验剥离建群字段。
+	if raw, ok := a.dm.groupArguments(call.Arguments); ok {
+		call.Arguments = raw
+	} else {
+		return a.finishSend(ctx, end, nil)
+	}
+	if a.dm.canReact() && call.Name == a.tool.spec.Name && a.tool.spec.Target == a.dm.Audience {
+		raw, only, ok := a.dm.reactionArguments(call.Arguments)
+		if !ok {
+			return a.finishSend(ctx, end, nil)
+		}
+		if only {
+			empty := ""
+			return a.finishSend(ctx, end, &empty)
+		}
+		call.Arguments = raw
+	}
+	if a.dm.Decision && call.Name == "TaskAction" && a.tool.spec.Name == call.Name && a.tool.spec.Target == a.dm.Audience {
+		scope := taskActionScope{TaskIDs: a.dm.Candidates, BotIDs: a.dm.Delegates, InputRefs: a.dm.Sources, AllowSilent: a.dm.Silent, AllowRecipientDM: a.dm.RecipientDM}
+		proposal, err := scope.decode(call.Arguments)
+		if err != nil || len(proposal.Actions) == 0 && proposal.Reply == "" {
+			return a.finishSend(ctx, end, nil)
+		}
+		return a.finishSend(ctx, end, &proposal.Reply)
+	}
+	if a.dm.Decision || call.Name != "SendMessage" || a.tool.spec.Target != a.dm.Audience {
 		return &ModelError{"invalid_send_target"}
 	}
 	d := json.NewDecoder(strings.NewReader(call.Arguments))
@@ -259,7 +285,9 @@ func (a *AgentState) sendMessage(ctx context.Context, end ModelEnd) error {
 	if err != nil || open != json.Delim('{') {
 		return a.finishSend(ctx, end, nil)
 	}
-	if a.dm.Target != "" {
+	attach := a.dm.FileShare != "" && a.dm.Target == "" && !a.dm.Resume
+	multi := len(a.dm.Sources) > 1
+	if a.dm.Target != "" || attach || multi {
 		var body string
 		seen := map[string]bool{}
 		for d.More() {
@@ -274,7 +302,30 @@ func (a *AgentState) sendMessage(ctx context.Context, end ModelEnd) error {
 				if d.Decode(&body) != nil {
 					return a.finishSend(ctx, end, nil)
 				}
+			case "attachment":
+				var ref *string
+				if !attach || d.Decode(&ref) != nil || ref != nil && *ref != a.dm.FileShare {
+					return a.finishSend(ctx, end, nil)
+				}
+			case "answered":
+				var ids []string
+				if !multi || d.Decode(&ids) != nil || len(ids) == 0 {
+					return a.finishSend(ctx, end, nil)
+				}
+				for i, id := range ids {
+					if !slices.Contains(a.dm.Sources, id) || slices.Contains(ids[:i], id) {
+						return a.finishSend(ctx, end, nil)
+					}
+				}
+			case "amend_source":
+				var id *string
+				if !multi || a.dm.Target == "" || d.Decode(&id) != nil || id != nil && !slices.Contains(a.dm.Sources, *id) {
+					return a.finishSend(ctx, end, nil)
+				}
 			case "amend":
+				if a.dm.Target == "" {
+					return a.finishSend(ctx, end, nil)
+				}
 				var change *bool
 				if d.Decode(&change) != nil || change == nil {
 					return a.finishSend(ctx, end, nil)
@@ -283,7 +334,7 @@ func (a *AgentState) sendMessage(ctx context.Context, end ModelEnd) error {
 				return a.finishSend(ctx, end, nil)
 			}
 		}
-		if strings.TrimSpace(body) == "" || strings.ContainsRune(body, 0) {
+		if multi && (!seen["answered"] || a.dm.Target != "" && (!seen["amend"] || !seen["amend_source"])) || attach && !seen["attachment"] || strings.TrimSpace(body) == "" || strings.ContainsRune(body, 0) {
 			return a.finishSend(ctx, end, nil)
 		}
 		return a.finishSend(ctx, end, &body)
@@ -301,7 +352,9 @@ func (a *AgentState) finishSend(ctx context.Context, end ModelEnd, body *string)
 	call := end.Call
 	s := a.store
 	var receipt struct {
-		ID string `json:"message_id"`
+		ID       string `json:"message_id"`
+		Silent   bool
+		Answered []string
 	}
 	if err := s.pool.QueryRow(ctx, "select run.send_message($1,$2,$3,$4,$5,$6,$7)", s.run, s.worker, s.generation, end.RequestID, call.ID, body, s.revision).Scan(&receipt); err != nil {
 		check, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -310,9 +363,9 @@ func (a *AgentState) finishSend(ctx context.Context, end ModelEnd, body *string)
 			return errors.Join(dbFailure("send_message", err), dbFailure("send_receipt", e))
 		}
 	}
-	if receipt.ID == "" {
+	if receipt.ID == "" && !receipt.Silent {
 		return &ModelError{"send_denied"}
 	}
-	a.steering.markProcessed([]string{a.dm.Source.ID})
+	a.steering.markProcessed(receipt.Answered)
 	return nil
 }

@@ -1,6 +1,7 @@
 import { BookOpen, Folder, HeartPulse, PenLine, Plane, ArrowDown, ArrowUp, ChevronRight, FolderPlus, PencilLine, Trash2, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { Bot } from "./types";
+import type { Conversation } from "./GroupChat";
 
 // The catch-all group is a position in the list, never a second membership.
 export const ungrouped = "group:default";
@@ -26,8 +27,8 @@ export function useGroups() {
   const [editor, edit] = useState<GroupEdit>();
   const owner = (room: string) => groups.find(g => g.rooms.includes(room))?.id ?? ungrouped;
 
-  function arrange(bots: Bot[], primary: Bot | undefined, searching: boolean): (Bot | Group)[] {
-    const rows: (Bot | Group)[] = primary && bots.includes(primary) ? [primary] : [];
+  function arrange(bots: Conversation[], primary: Bot | undefined, searching: boolean): (Conversation | Group)[] {
+    const rows: (Conversation | Group)[] = primary && bots.includes(primary) ? [primary] : [];
     const regular = bots.filter(bot => bot !== primary);
     if (!regular.some(bot => owner(bot.default_dm_id) !== ungrouped))
       return [...rows, ...regular];

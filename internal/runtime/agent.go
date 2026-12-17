@@ -496,6 +496,11 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 			if err := a.project(req, data); err != nil {
 				return receipts, err
 			}
+			if a.dm != nil && (req.spec.OutputMode == "publish_complete" || req.spec.OutputMode == "publish_frames") {
+				if err := a.projectWindow(scope, req); err != nil {
+					return receipts, err
+				}
+			}
 			if answerOnly {
 				req.spec.OutputMode = "tool_result_answer"
 				if continuation != "" && len(req.spec.Messages) >= 2 && req.spec.Messages[len(req.spec.Messages)-2].Call.ID != "" {
@@ -562,6 +567,16 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 			steeredInterrupt := reqScope.Reason() == TerminationSteered && scope.Reason() == TerminationNone
 			reqScope.Close()
 			proof := map[string]any{"provider": end.ProviderRequestID, "request": req.spec.RequestID, "usage": end.Usage, "finish": end.FinishReason, "state": end.State}
+			if a.dm != nil && a.dm.Decision && end.Call.Name == "TaskAction" {
+				// 原生调用与公开文本帧互斥，完整终态才进入工具历史。
+				if stream != nil && (stream.total != 0 || stream.failure != nil) {
+					err = errFrame
+				}
+				stream = nil
+				// 样例只接受测试显式注入。常规工作由数据库复查工作者授权。
+				proof["worker_available"] = a.dm.host.startMultiply != nil
+				proof["child_protocol"] = 1
+			}
 			if stream != nil {
 				if err != nil && stream.failure != nil {
 					err = stream.failure
@@ -571,7 +586,7 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 				}
 				if err == nil {
 					if barrier := stream.barrier(proof); barrier != nil {
-						act := barrier == errNeedTools && a.dm.Act
+						act := barrier == errNeedTools && a.dm.Act && !a.dm.Decision
 						proof["act"] = act
 						failure := a.store.receipt(&modelAttempt, "succeeded", proof, &fact{Kind: "model_response", Request: end.RequestID, State: "interrupted", Message: &Message{Role: "assistant", Content: end.Text}})
 						if act && failure == nil {
@@ -589,6 +604,9 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 					if reason := scope.Reason(); reason != TerminationNone {
 						end.Termination = reason
 						end.State = "canceled"
+						if a.store != nil && a.store.child {
+							return append(receipts, end), errors.Join(terminationErr(reason, err), e)
+						}
 						return append(receipts, end), terminationErr(reason, err)
 					}
 					return append(receipts, end), e
@@ -631,6 +649,40 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 				receipts = append(receipts, end)
 				return receipts, &ModelError{"invalid_response"}
 			}
+			var child *childInput
+			if a.dm != nil {
+				child = a.dm.child
+			}
+			if child != nil && end.FinishReason == "stop" && end.Call == (ToolCall{}) {
+				proof["delivery_mode"] = "original"
+				if child.summary == "" && strings.TrimSpace(end.Text) == "" {
+					proof["empty_work"] = true
+					if e := a.store.receipt(&modelAttempt, "succeeded", proof, &fact{Kind: "model_response", Request: end.RequestID, State: "interrupted", Message: &Message{Role: "assistant", Content: end.Text}}); e != nil {
+						return receipts, e
+					}
+					return append(receipts, end), &ModelError{"empty_work"}
+				}
+				if child.delivery == "plain" && inlineText(end.Text) {
+					proof["delivery_mode"] = "inline"
+				}
+				if child.summary != "" {
+					proof["delivery_mode"] = "summary"
+					if strings.TrimSpace(end.Text) == "" && !child.retried {
+						// 仅明确完成且没有正文才允许补一次，未知效果沿原键核查。
+						proof["empty_summary"] = true
+						if e := a.store.receipt(&modelAttempt, "succeeded", proof, &fact{Kind: "model_response", Request: end.RequestID, State: "interrupted", Message: &Message{Role: "assistant", Content: end.Text}}); e != nil {
+							return receipts, e
+						}
+						child.retried = true
+						receipts = append(receipts, end)
+						if e := child.prepareSummary(scope.Context(), a.store); e != nil {
+							return receipts, e
+						}
+						req = newRequest(newID(), runID, nil, nil)
+						continue
+					}
+				}
+			}
 			if end.FinishReason == "stop" && end.Call == (ToolCall{}) && strings.TrimSpace(end.Text) != "" {
 				if reason := scope.Reason(); reason != TerminationNone {
 					if a.store != nil {
@@ -648,7 +700,27 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 					return receipts, e
 				}
 				a.appendEntry(Entry{RequestID: end.RequestID, Message: Message{Role: "assistant", Content: end.Text}})
-				a.steering.markProcessed(req.spec.InputIDs)
+				if child != nil {
+					changed, err := child.SteerChild(scope.Context(), a.store)
+					if err != nil {
+						return receipts, err
+					}
+					if changed {
+						req = newRequest(newID(), runID, nil, nil)
+						continue
+					}
+				}
+				if child != nil && child.summary == "" && (child.delivery == "summary" || child.delivery == "both") {
+					if e := child.prepareSummary(scope.Context(), a.store); e != nil {
+						return receipts, e
+					}
+					req = newRequest(newID(), runID, nil, nil)
+					continue
+				}
+				// 私聊以库内发布回执为准，私有正文与未封口的帧不代表已答。
+				if a.dm == nil {
+					a.steering.markProcessed(req.spec.InputIDs)
+				}
 				if a.steering.Pending() > 0 {
 					continuation = ""
 					answerOnly = false

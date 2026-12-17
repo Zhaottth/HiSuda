@@ -48,6 +48,16 @@ function apply(snapshot: Snapshot, record: string): Snapshot {
     return next;
   }
   if (kind === "cursor") return next;
+  if (kind === "message.reaction") {
+    // 反应不增加消息序号，按整份服务器快照替换，重放不能叠加。
+    const r: Message = JSON.parse(data);
+    const i = snapshot.messages.findIndex(m => m.id === r.id && m.state === "published");
+    if (i < 0 || r.room_id !== snapshot.room_id || !Array.isArray(r.reactions))
+      throw new RequestError(410);
+    next.messages = snapshot.messages.slice();
+    next.messages[i] = { ...next.messages[i], reactions: r.reactions };
+    return next;
+  }
   const m: Message = JSON.parse(data);
   if (
     m.room_id !== snapshot.room_id ||
@@ -73,6 +83,12 @@ function apply(snapshot: Snapshot, record: string): Snapshot {
   return next;
 }
 
+// 只通知列表重新读取授权快照。未读计数与消息正文始终来自服务端。
+const delivered = new EventTarget();
+export function refreshInbox() {
+  delivered.dispatchEvent(new Event("delivered"));
+}
+
 export function subscribe(
   room: string,
   preview: boolean,
@@ -80,7 +96,7 @@ export function subscribe(
   expired: () => void,
 ) {
   return follow(preview, signal => restore(room, signal),
-    (s, signal) => client.events(room, s.cursor, signal), apply, update, expired);
+    (s, signal) => client.events(room, s.cursor, signal), apply, update, expired, undefined, preview ? delivered : undefined);
 }
 
 export const finished = (task: TaskProgress) =>
@@ -115,7 +131,7 @@ function follow<T extends object>(
   preview: boolean, load: (signal: AbortSignal) => Promise<T>,
   open: (s: T, signal: AbortSignal) => Promise<Response>,
   reduce: (s: T, record: string) => T, update: (state: State<T>) => void,
-  expired: () => void, complete?: (s: T) => boolean,
+  expired: () => void, complete?: (s: T) => boolean, refresh?: EventTarget,
 ) {
   const lifetime = new AbortController();
   let snapshot: T | undefined;
@@ -194,12 +210,14 @@ function follow<T extends object>(
     clearTimeout(timer);
     void connect();
   };
+  refresh?.addEventListener("delivered", online);
   window.addEventListener("offline", offline);
   window.addEventListener("online", online);
   void connect();
   return () => {
     lifetime.abort();
     clearTimeout(timer);
+    refresh?.removeEventListener("delivered", online);
     window.removeEventListener("offline", offline);
     window.removeEventListener("online", online);
   };

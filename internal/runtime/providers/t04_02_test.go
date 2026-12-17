@@ -54,7 +54,7 @@ func TestResponsesToolStream(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			end := runtime.ModelEnd{State: "failed"}
-			err := decodeResponses(t.Context(), strings.NewReader(tc.wire), &end, func(runtime.ModelDelta) error {
+			err := DecodeResponses(t.Context(), strings.NewReader(tc.wire), &end, func(runtime.ModelDelta) error {
 				t.Fatal("arguments emitted as text")
 				return nil
 			})
@@ -130,7 +130,7 @@ func TestResponsesText(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			end := runtime.ModelEnd{ModelReply: runtime.ModelReply{Model: "m", Usage: runtime.Usage{State: "unknown"}}}
-			err := decodeResponses(t.Context(), strings.NewReader(tc.wire), &end, tc.emit)
+			err := DecodeResponses(t.Context(), strings.NewReader(tc.wire), &end, tc.emit)
 			if tc.code != "" {
 				if err == nil || err.Error() != tc.code || end.State == "completed" {
 					t.Fatalf("want %s got %v", tc.code, err)

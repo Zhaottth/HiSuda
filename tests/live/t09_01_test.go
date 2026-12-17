@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -32,7 +33,7 @@ func dmClient(t *testing.T, model runtime.ModelInterface, mode string, configure
 	ca, cert, key := testTLS(t, t.TempDir())
 	t.Setenv("HISUDA_TLS_CERT", cert)
 	t.Setenv("HISUDA_TLS_KEY", key)
-	if os.Getenv("HISUDA_LIVE") != "T09.03" && os.Getenv("HISUDA_LIVE") != "T09.04" && os.Getenv("HISUDA_LIVE") != "T10.01" {
+	if os.Getenv("HISUDA_LIVE") != "T12.02" && os.Getenv("HISUDA_LIVE") != "T09.03" && os.Getenv("HISUDA_LIVE") != "T09.04" && os.Getenv("HISUDA_LIVE") != "T10.01" && os.Getenv("HISUDA_LIVE") != "T13.01" {
 		t.Setenv(runtime.DevKey, random())
 	}
 	t.Setenv("HISUDA_DM_MODE", mode)
@@ -199,6 +200,7 @@ func TestDM(t *testing.T) {
 	}}, "publish_complete")
 	path, bot := dmSetup(t, c)
 	call := runtime.ModelReply{FinishReason: "tool_calls", Call: runtime.ToolCall{ID: "call_one", Name: "SendMessage", Arguments: `{"body":"42"}`, Continuation: "private-handle"}}
+	var pending []string
 	for i, scenario := range []string{"ok", "private", "source_refs", "revision", "membership"} {
 		input := accept(t, c, path)
 		var s runtime.ModelSpec
@@ -207,7 +209,12 @@ func TestDM(t *testing.T) {
 		case <-time.After(4 * time.Second):
 			t.Fatal("no request", fixture(t, "select state,last_error from run.events;select state from run.runs;select state from run.effects"))
 		}
-		if len(s.Messages) != 1 || s.Messages[0].Role != "user" || s.Messages[0].Call.ID != "" || s.InputIDs[0] != input.ID || s.OutputMode != "publish_complete" {
+		// 未公开的模型文本不算已答。换授权代次不带入旧输入。
+		if scenario == "private" || scenario == "membership" {
+			pending = nil
+		}
+		pending = append(pending, input.ID)
+		if len(s.Messages) != 1 || s.Messages[0].Role != "user" || s.Messages[0].Call.ID != "" || !slices.Equal(s.InputIDs, pending) || strings.Contains(s.Messages[0].Content, "internal") || s.OutputMode != "publish_complete" {
 			t.Fatal("private history")
 		}
 		result := call

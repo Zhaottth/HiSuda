@@ -102,7 +102,15 @@ func (p *frameStream) consume(line []byte) error {
 			p.body.WriteString(txt)
 		}
 	case "seal":
-		if len(fields) != 5 || !p.opened || p.needTools || number("last_segment_seq") != len(p.parts) {
+		size := 5
+		if raw, ok := fields["answered"]; ok {
+			var ids []string
+			if json.Unmarshal(raw, &ids) != nil || len(ids) == 0 {
+				return errFrame
+			}
+			size++
+		}
+		if len(fields) != size || !p.opened || p.needTools || number("last_segment_seq") != len(p.parts) {
 			return errFrame
 		}
 		duplicate = p.sealed

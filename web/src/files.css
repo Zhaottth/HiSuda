@@ -1,0 +1,26 @@
+.file-head, .file-preview header, .file-actions, .file-confirm, .file-head button, .file-actions button,
+.file-link, .stored-files p[role=status] { display: flex; align-items: center; gap: 8px; }
+.file-head { justify-content: space-between; }
+.file-head button, .file-link, .file-actions button, .file-confirm button {
+  background: var(--hover); color: var(--ink); padding: 9px 14px; border-radius: 22px; min-height: 40px; font-weight: 550;
+}
+.file-link { margin: 5px 0; }
+.file-name { flex: 1; display: grid; min-width: 0; line-height: 1.6; gap: 1px; text-align: start; }
+.file-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.08rem; font-weight: 600; }
+.file-name small, .stored-files p { font-size: .93rem; color: var(--mut); }
+.stored-files .lib-entry { gap: 12px; }
+.stored-files .lib-entry + .lib-entry { border-top: 1px solid var(--line); border-radius: 0; }
+.stored-files .lib-entry:hover { background: var(--paper); }
+dialog.file-preview { width: min(590px, calc(100vw - 28px)); }
+.file-preview .dialog { padding: clamp(14px, 3vw, 24px); }
+.file-preview header { gap: 12px; }
+.file-symbol { flex: none; display: grid; place-items: center; border-radius: 12px; width: 42px; height: 42px; background: #4383ec14; color: #4383ec; }
+.file-page { border: 1px solid var(--line); background: var(--paper); border-radius: 12px; overflow: auto; max-height: 51dvh; }
+.file-page pre { font: inherit; font-size: 1.08rem; line-height: 1.9; margin: 0; padding: clamp(15px, 3vw, 26px); overflow-wrap: anywhere; white-space: pre-wrap; text-align: start; }
+.file-page img { display: block; max-width: 100%; max-height: 50dvh; margin: auto; object-fit: contain; }
+.file-confirm, .file-actions { justify-content: flex-end; flex-wrap: wrap; margin-top: 18px; }
+.file-confirm p { width: 100%; margin: 0 0 8px; color: var(--ink); }
+.file-preview .file-primary { background: var(--brand); color: var(--base); }
+.file-preview .file-delete { background: none; color: var(--mut); margin-right: auto; padding: 8px; }
+.file-preview .file-delete:hover { color: #ce4242; }
+.file-preview button:hover,.file-head button:hover { opacity: .8; }

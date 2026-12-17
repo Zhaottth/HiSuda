@@ -116,6 +116,16 @@ export function bodyColor(shape: Shape, color?: BotColor) {
   return color ? botColors[color] : characters[shape].color;
 }
 
+// 同一个搭档的侧栏、群头像和标题共用这次表情，静态照片不参与。
+const expressions = new EventTarget();
+export function express(id: string, emoji: string) {
+  expressions.dispatchEvent(new CustomEvent(id, { detail: emoji }));
+}
+const moods: Record<string,string> = {
+  "😂": "laugh", "👎": "sad", "😢": "sad", "😮": "surprised", "🤔": "curious",
+  "❤️": "love", "🎉": "cheer", "✨": "cheer", "💡": "surprised",
+};
+
 export function Avatar({
   photo,
   shape = defaultShape,
@@ -139,6 +149,24 @@ export function Avatar({
   // Stable offsets keep a group of partners from breathing and blinking in unison.
   const phase =
     Array.from(identity || instance).reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 17) % 997;
+  const [feedback, respond] = useState<{ id: string; mood: string; serial: number }>();
+  const mood = feedback?.id === identity ? feedback?.mood : undefined;
+  useEffect(() => {
+    if (!identity || photo || motion === "still") return;
+    let timer: number | undefined;
+    let serial = 0;
+    const receive = (event: Event) => {
+      clearTimeout(timer);
+      respond({ id: identity, mood: moods[(event as CustomEvent<string>).detail] ?? "happy", serial: ++serial });
+      timer = window.setTimeout(() => respond(undefined), 2600);
+    };
+    expressions.addEventListener(identity, receive);
+    return () => {
+      clearTimeout(timer);
+      expressions.removeEventListener(identity, receive);
+      respond(undefined);
+    };
+  }, [identity, photo, motion === "still"]);
   const taps = useRef(0);
   const [blink, setBlink] = useState(0);
   useEffect(() => {
@@ -167,6 +195,7 @@ export function Avatar({
       data-graphite={graphite ? "" : undefined}
       data-motion={motion}
       data-praised={praise ? "" : undefined}
+      data-feedback={mood}
       style={
         {
           "--size": size + "px",
@@ -196,13 +225,13 @@ export function Avatar({
       <svg className="avatar-attention" viewBox="0 0 48 48" aria-hidden="true">
         <g className="avatar-pose">
           <g
-            key={praise ? "joy" + praise : "tap" + blink}
+            key={mood ? "reaction" + feedback!.serial : praise ? "joy" + praise : "tap" + blink}
             data-expression={
-              praise
+              mood ?? (praise
                 ? "happy"
                 : blink === 0
                   ? "rest"
-                  : ["blink", "wink", "smile"][(blink - 1 + (greet ? phase : 0)) % 3]
+                  : ["blink", "wink", "smile"][(blink - 1 + (greet ? phase : 0)) % 3])
             }
             className={praise ? "mascot delighted" : blink ? "mascot react" : "mascot"}
             strokeLinecap="round"
@@ -223,6 +252,19 @@ export function Avatar({
               <g transform={`translate(24 ${character.eyeY})`}>
                 <g className="avatar-face">
                   <rect x="-12.5" y="-6.5" width="25" height="13" rx="6.5" fill="#303437" />
+                  {mood && <>
+                    <g className="feedback-dots" fill="white">
+                      {[-6,0,6].map(x => <circle key={x} cx={x} cy="0" r="1.55"/>)}
+                    </g>
+                    <g className="feedback-face" stroke="white" fill="none" strokeWidth="1.8">
+                      {mood === "sad" ? <path d="M-8 -1l4 2m8 0 4-2M-2 3q2-2.6 4 0"/> :
+                        mood === "surprised" ? <><circle cx="-5.5" r="2.5"/><circle cx="5.5" r="2.5"/></> :
+                        mood === "curious" ? <path d="M-8 0h4m9-2v3"/> :
+                        <><path d="M-8 0q2-4.8 4 0m8 0q2-4.8 4 0"/>
+                        {mood === "laugh" && <path d="M-2 1q2 5 4 0Z" fill="white" strokeWidth=".8"/>}
+                        <path stroke="#ff9c9c" d="M-8 2.5h1.5m13 0H8"/></>}
+                    </g>
+                  </>}
                   <g className="gaze">
                     <g className="avatar-blink">
                       <g fill="white" className="eyes">
@@ -242,7 +284,7 @@ export function Avatar({
                 </g>
               </g>
             </g>
-            {praise && (
+            {(praise || mood === "love") && (
               <path
                 className="joy-heart"
                 d="M35 10c-5-3-3-7 .1-5.8 2-3.1 6.4-.3 3.6 3.3L35 11Z"

@@ -291,7 +291,7 @@ func TestFrameInterruption(t *testing.T) {
 		}
 	}}
 	c := dmClient(t, model, "publish_frames")
-	path, _ := dmSetup(t, c)
+	path, bot := dmSetup(t, c)
 	for i, mode := range []string{"before", "during", "sealed"} {
 		stage <- mode
 		old := accept(t, c, path)
@@ -302,7 +302,7 @@ func TestFrameInterruption(t *testing.T) {
 		}
 		stage <- "finish"
 		next := accept(t, c, path)
-		waitDM(t, 2*(i+1))
+		waitValue(t, "select count(*) from run.runs where state<>'active' and session_id=(select main_session_id from app.bots where id='"+bot+"')", fmt.Sprint(2*(i+1)))
 		want := "interrupted"
 		if mode == "before" {
 			want = ""
@@ -310,7 +310,7 @@ func TestFrameInterruption(t *testing.T) {
 		if fixture(t, "select state from app.messages where reply_to_id='"+old.ID+"'") != want || fixture(t, "select state from app.messages where reply_to_id='"+next.ID+"'") != "published" {
 			t.Fatal("interruption", mode)
 		}
-		if fixture(t, "select count(*) from app.reservations where state='settled'") != fmt.Sprint(2*(i+1)) {
+		if fixture(t, "select count(*) from app.reservations where state='settled' and tenant_id=(select tenant_id from app.bots where id='"+bot+"')") != fmt.Sprint(2*(i+1)) {
 			t.Fatal("late usage lost")
 		}
 	}
@@ -364,6 +364,7 @@ func TestFrameRestart(t *testing.T) {
 	r, e := cli.Get("https://localhost:8000/health")
 	check(t, e)
 	r.Body.Close()
+	tenant := fixture(t, "select tenant_id from app.messages where state='streaming'")
 	if fixture(t, "select body from app.messages where state='streaming'") != "committed" {
 		t.Fatal("missing prefix")
 	}
@@ -377,12 +378,13 @@ func TestFrameRestart(t *testing.T) {
 	}}, "publish_frames")
 	c.expect(t, "/health", "", "", 200)
 	for until := time.Now().Add(19 * time.Second); time.Now().Before(until); {
-		if fixture(t, "select state from app.messages where sender_kind='bot'") == "interrupted" {
+		if fixture(t, "select state from app.messages where sender_kind='bot' and tenant_id='"+tenant+"'") == "interrupted" {
 			break
 		}
 		time.Sleep(300 * time.Millisecond)
 	}
-	if fixture(t, `select count(*) from app.messages where state='interrupted' and body='committed';select count(*) from run.effects where kind='model' and state='unknown';select count(*) from app.reservations where state='disputed';select count(*) from app.visible_events`) != "1\n1\n1\n3" {
+	scope := " where tenant_id='" + tenant + "'"
+	if fixture(t, "select count(*) from app.messages"+scope+" and state='interrupted' and body='committed';select count(*) from run.effects"+scope+" and kind='model' and state='unknown';select count(*) from app.reservations"+scope+" and state='disputed';select count(*) from app.visible_events"+scope) != "1\n1\n1\n3" {
 		t.Fatal("recovery or uncertain usage lost")
 	}
 }
@@ -400,8 +402,8 @@ func TestFrameAct(t *testing.T) {
 	path, bot := dmSetup(t, c)
 	fixture(t, "update app.grants set actions=array_append(actions,'dm.act'),revision=revision+1 where constraints->>'bot'='"+bot+"'")
 	accept(t, c, path)
-	waitDM(t, 1)
-	if fixture(t, "select count(distinct request_id) from app.usage where state='confirmed'; select count(*) from app.messages where body='42'") != "2\n1" {
+	waitValue(t, "select count(*) from run.runs where state<>'active' and session_id=(select main_session_id from app.bots where id='"+bot+"')", "1")
+	if fixture(t, "select count(distinct request_id) from app.usage where state='confirmed' and tenant_id=(select tenant_id from app.bots where id='"+bot+"'); select count(*) from app.messages where body='42' and sender_id='"+bot+"'") != "2\n1" {
 		t.Fatal("Act admission", fixture(t, "select kind,state from run.effects"))
 	}
 }

@@ -24,6 +24,7 @@ import {
   Search,
   X,
 } from "lucide-react";
+import { GroupAvatar, type Conversation } from "./GroupChat";
 import { GroupHeading, GroupMenu, type Groups } from "./ConversationGroups";
 import { Actions, useChatActions, useCopy } from "./ChatActions";
 import { client, failure } from "./client";
@@ -47,6 +48,7 @@ export function Inbox({
   library,
   openLibrary,
   bots,
+  newGroup,
   renamed,
   signal,
   expired,
@@ -73,7 +75,8 @@ export function Inbox({
   navigate: (next?: "library" | "custom" | "settings") => void;
   library: boolean;
   openLibrary: () => void;
-  bots: Bot[];
+  bots: Conversation[];
+  newGroup: React.ReactNode;
   renamed: (bot: Bot) => void;
   signal: AbortSignal;
   expired: () => void;
@@ -133,7 +136,11 @@ export function Inbox({
         b.name.toLowerCase().includes(term) &&
         (term || b === primary || !flags[b.default_dm_id]?.hide),
     )
-    .sort((a, b) => Number(!!flags[b.default_dm_id]?.pin) - Number(!!flags[a.default_dm_id]?.pin));
+    .sort((a, b) => {
+      const latest = (row: Conversation) => Date.parse(rooms[row.default_dm_id]?.snapshot?.messages.at(-1)?.created_at ?? "") || 0;
+      return Number(!!flags[b.default_dm_id]?.pin) - Number(!!flags[a.default_dm_id]?.pin) ||
+        latest(b) - latest(a);
+    });
   const selected = matches.find((b) => b.default_dm_id === actions.target?.id);
   const selectedId = selected?.default_dm_id;
   const group = groups.groups.find(g => g.id === actions.target?.id);
@@ -284,6 +291,7 @@ export function Inbox({
           </span>
           {collapsed && <ArrowUp size={16} />}
         </button>
+        {newGroup}
         <button className="add-chat" aria-label="创建苏打搭档" onClick={create}>
           <Plus size={21} />
         </button>
@@ -388,12 +396,12 @@ export function Inbox({
                   }}
                 >
                   <span className="portrait-wrap">
-                    <Avatar
+                    {"group" in bot ? <GroupAvatar group={bot.group} size={48}/> : <Avatar
                       {...show(bot)}
                       identity={bot.id}
                       size={main ? 94 : 48}
                       motion={main && reply ? "working" : "idle"}
-                    />
+                    />}
                     {main && hint && hint === reply && (
                       <span className="reply-hint" role="status">正在回复</span>
                     )}
@@ -461,7 +469,7 @@ export function Inbox({
           preview={mobile && (
             <section className="press-preview">
               <header>
-                <Avatar {...show(selected)} identity={selected.id} size={34} motion="idle" />
+                {"group" in selected ? <GroupAvatar group={selected.group} size={34}/> : <Avatar {...show(selected)} identity={selected.id} size={34} motion="idle" />}
                 <strong dir="auto">{selected.name}</strong>
               </header>
               <p dir="auto" data-sender={preview?.sender_kind}>
@@ -503,9 +511,9 @@ export function Inbox({
                 </>
               )}
               {!mobile && <>{markAction}{windowAction}<hr /></>}
-              <button onClick={() => { actions.close(); setRename(selected); }}>
+              {!("group" in selected) && <button onClick={() => { actions.close(); setRename(selected); }}>
                 <PencilLine />重命名搭档
-              </button>
+              </button>}
               {!mobile && <><hr />{copyAction}<hr /></>}
               {selected !== primary && (
                 <button className={mobile && !flags[selectedId]?.hide ? "destructive" : ""}

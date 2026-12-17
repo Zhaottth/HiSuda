@@ -1085,6 +1085,13 @@ dialog.create-bot {
   color: var(--bot-on-hue);
   border-radius: 18px 18px 6px 18px;
 }
+.message-read {
+  display: block;
+  margin-block-start: 3px;
+  color: var(--mut);
+  font-size: 0.75rem;
+  text-align: end;
+}
 .composewrap {
   position: relative;
   isolation: isolate;
@@ -2748,7 +2755,7 @@ dialog:has(.edit-look) {
 }
 
 .thread .composer textarea[data-suggestion]::placeholder {
-  color: var(--mut);
+  color: color-mix(in srgb, var(--mut) 88%, var(--chat-surface));
   opacity: 1;
 }
 .suggestion {

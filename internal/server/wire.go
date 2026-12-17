@@ -60,7 +60,9 @@ func decodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64, fie
 		k, _ := name.(string)
 		var val json.RawMessage
 		_, known := allowed[k]
-		ok = e == nil && known && d.Decode(&val) == nil && string(val) != "null"
+		// 只有成员显式清除主搭档时允许 null，缺省字段仍保持原值。
+		clearPrimary := r.Method == "PATCH" && r.URL.Path == "/api/account" && k == "primary_bot_id"
+		ok = e == nil && known && d.Decode(&val) == nil && (string(val) != "null" || clearPrimary)
 		delete(allowed, k)
 	}
 	for _, required := range allowed {

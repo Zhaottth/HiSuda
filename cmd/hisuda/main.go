@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/Zhaottth/HiSuda/internal/host"
 	"github.com/Zhaottth/HiSuda/internal/server"
 	"io"
 	"os"
@@ -17,7 +18,7 @@ import (
 	"github.com/Zhaottth/HiSuda/migrations"
 )
 
-const usage = "Usage: hisuda --help | --version | reconcile --config PATH --request ID | serve --config PATH | cancel --config PATH (--root ID | --run ID) | migrate --config PATH | chat --config PATH [--stream] [--session | --input-id=ID | --resume]"
+const usage = "Usage: hisuda --help | --version | reconcile --config PATH --request ID | serve --config PATH [--check-host] | host --config PATH | cancel --config PATH (--root ID | --run ID) | migrate --config PATH | chat --config PATH [--stream] [--session | --input-id=ID | --resume]"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -36,6 +37,32 @@ func run(args []string, out, errOut io.Writer) int {
 			return 1
 		}
 		fmt.Fprintln(out, state)
+		return 0
+	}
+	if len(args) == 4 && args[0] == "serve" && args[1] == "--config" && args[3] == "--check-host" {
+		if err := server.CheckHost(context.Background(), args[2]); err != nil {
+			fmt.Fprintln(errOut, err)
+			return 1
+		}
+		fmt.Fprintln(out, "cube_health_ok")
+		return 0
+	}
+	if len(args) == 5 && args[0] == "guest" && args[1] == "--listen" && args[3] == "--workspace" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := host.ServeGuest(ctx, args[2], args[4]); err != nil {
+			fmt.Fprintln(errOut, err)
+			return 1
+		}
+		return 0
+	}
+	if len(args) == 3 && args[0] == "host" && args[1] == "--config" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := host.Serve(ctx, args[2], out); err != nil {
+			fmt.Fprintln(errOut, err)
+			return 1
+		}
 		return 0
 	}
 	if len(args) == 3 && args[0] == "serve" && args[1] == "--config" {

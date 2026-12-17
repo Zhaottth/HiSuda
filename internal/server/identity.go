@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/mail"
 	"strings"
@@ -91,19 +92,23 @@ func (c *customers) password(w http.ResponseWriter, r *http.Request) {
 func (c *customers) preferences(w http.ResponseWriter, r *http.Request, token []byte) {
 	var in struct {
 		Version  int
-		Expected int64   `json:"expected_revision"`
-		Target   *string `json:"primary_bot_id"`
-		Reduced  *bool   `json:"reduce_motion"`
-		Predict  *bool   `json:"composer_prediction_enabled"`
-		Feedback *bool   `json:"composer_feedback_enabled"`
+		Expected int64           `json:"expected_revision"`
+		Target   json.RawMessage `json:"primary_bot_id"`
+		Mobile   *string         `json:"mobile_start"`
+		Mood     *bool           `json:"show_mood"`
+		Reduced  *bool           `json:"reduce_motion"`
+		Predict  *bool           `json:"composer_prediction_enabled"`
+		Feedback *bool           `json:"composer_feedback_enabled"`
 	}
 	var key any
+	var target *string
+	var clearPrimary bool
 	if r.Method == "PATCH" {
-		if !decode(w, r, &in, "version", "expected_revision", "primary_bot_id?", "reduce_motion?", "composer_prediction_enabled?", "composer_feedback_enabled?") {
+		if !decode(w, r, &in, "version", "expected_revision", "primary_bot_id?", "reduce_motion?", "composer_prediction_enabled?", "composer_feedback_enabled?", "mobile_start?", "show_mood?") {
 			return
 		}
 		fields := 0
-		for _, present := range []bool{in.Target != nil, in.Reduced != nil, in.Predict != nil, in.Feedback != nil} {
+		for _, present := range []bool{in.Target != nil, in.Reduced != nil, in.Predict != nil, in.Feedback != nil, in.Mobile != nil, in.Mood != nil} {
 			if present {
 				fields++
 			}
@@ -112,14 +117,15 @@ func (c *customers) preferences(w http.ResponseWriter, r *http.Request, token []
 			reject(w, 403, "prediction_unavailable")
 			return
 		}
-		if in.Version != 1 || in.Expected < 1 || fields != 1 || in.Target != nil && !uuid.MatchString(*in.Target) {
+		clearPrimary = string(in.Target) == "null"
+		if in.Version != 1 || in.Expected < 1 || fields != 1 || in.Target != nil && !clearPrimary && (json.Unmarshal(in.Target, &target) != nil || target == nil || !uuid.MatchString(*target)) {
 			reject(w, 422, "invalid_preference")
 			return
 		}
 		key = r.Header.Get("Idempotency-Key")
 	}
 	var result map[string]any
-	if err := c.db.QueryRow(r.Context(), "select app.preferences($1,$2,$3,$4,$5,$6,$7)", token, key, in.Expected, in.Target, in.Reduced, in.Predict, in.Feedback).Scan(&result); err != nil {
+	if err := c.db.QueryRow(r.Context(), "select app.preferences($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)", token, key, in.Expected, target, in.Reduced, in.Predict, in.Feedback, clearPrimary, in.Mobile, in.Mood).Scan(&result); err != nil {
 		failure(w, err)
 		return
 	}

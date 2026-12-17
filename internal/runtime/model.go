@@ -275,6 +275,8 @@ type ModelSpec struct {
 	OutputLimit                                                     int
 	Deadline                                                        time.Time
 	OutputMode, ResponseSchema                                      string
+	WindowRef                                                       string `json:",omitempty"`
+	ClosedPairs                                                     int    `json:",omitempty"`
 }
 
 type Message struct {

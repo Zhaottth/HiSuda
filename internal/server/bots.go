@@ -22,6 +22,26 @@ func (c *customers) bots(w http.ResponseWriter, r *http.Request, token []byte) {
 	var data json.RawMessage
 	var err error
 	switch {
+	case r.Method == "POST" && len(parts) == 4 && parts[0] == "api" && parts[1] == "bots" && uuid.MatchString(parts[2]) && parts[3] == "lifecycle":
+		var in struct {
+			Version  int
+			Action   string
+			Expected int64 `json:"expected_revision"`
+		}
+		if !decode(w, r, &in, "version", "action", "expected_revision") {
+			return
+		}
+		if in.Version != 1 || in.Expected < 1 || in.Action == "" {
+			reject(w, 422, "invalid_change")
+			return
+		}
+		// 账户、成员、状态、原键和权限都由同一个产品事务校验。
+		err = c.control.QueryRow(r.Context(), "select app.change_bot($1,$2,$3,$4,$5)", token, parts[2], r.Header.Get("Idempotency-Key"), in.Action, in.Expected).Scan(&data)
+		if err != nil {
+			failure(w, err)
+			return
+		}
+		reply(w, 200, data)
 	case r.Method == "GET" && (r.URL.Path == "/api/bots" || strings.HasPrefix(r.URL.Path, "/api/bots/")):
 		var id any
 		if r.URL.Path != "/api/bots" {
