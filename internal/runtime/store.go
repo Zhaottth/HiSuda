@@ -26,23 +26,48 @@ type DevConfig struct {
 	} `toml:"models"`
 	Database *Database `toml:"database"`
 }
+
+// 仅隔离测试注入的验签端，按渠道和用途分别注册，不能由 TOML 打开。
+type IdentityChannel struct {
+	Issuer, Audience string
+	Start            func(context.Context, string, string, string) error
+	Verify           func(context.Context, string, string) (IdentityAssertion, error)
+}
+type IdentityAssertion struct{ Issuer, Audience, Subject, Nonce, Email string }
+
+// 只允许服务端显式注入隔离档案，不能用 TOML 或客户端 URL 开通。
+type RemoteProfile struct {
+	Endpoint, Protocol, Issuer, ClientID, Redirect string
+	Scopes                                         []string
+}
+type RemoteConfig struct {
+	Profiles map[string]RemoteProfile
+	Key      [32]byte
+	Stopped  func() bool
+}
+
 type Database struct {
-	CaptureChild  ChildReader   `toml:"-"`
-	AsyncMultiply StartMultiply `toml:"-"`
-	policy        Dispatch
-	DevBot        string `toml:"dev_bot"`
-	Environment   string `toml:"environment"`
-	Migration     string `toml:"migration"`
-	App           string `toml:"app"`
-	Run           string `toml:"run"`
-	Port          uint16 `toml:"port"`
-	Apps          int32  `toml:"app_limit"`
-	Runs          int32  `toml:"run_limit"`
-	Total         int32  `toml:"total_limit"`
-	Connect       int    `toml:"connect_seconds"`
-	Statement     int    `toml:"statement_seconds"`
-	Lock          int    `toml:"lock_seconds"`
-	Transaction   int    `toml:"transaction_seconds"`
+	TestRemote      *RemoteConfig              `toml:"-"`
+	TestChannels    map[string]IdentityChannel `toml:"-"`
+	TestSharedRooms bool                       `toml:"-"`
+	Computer        ComputerFactory            `toml:"-"`
+	ComputerModel   ModelInterface             `toml:"-"`
+	CaptureChild    ChildReader                `toml:"-"`
+	AsyncMultiply   StartMultiply              `toml:"-"`
+	policy          Dispatch
+	DevBot          string `toml:"dev_bot"`
+	Environment     string `toml:"environment"`
+	Migration       string `toml:"migration"`
+	App             string `toml:"app"`
+	Run             string `toml:"run"`
+	Port            uint16 `toml:"port"`
+	Apps            int32  `toml:"app_limit"`
+	Runs            int32  `toml:"run_limit"`
+	Total           int32  `toml:"total_limit"`
+	Connect         int    `toml:"connect_seconds"`
+	Statement       int    `toml:"statement_seconds"`
+	Lock            int    `toml:"lock_seconds"`
+	Transaction     int    `toml:"transaction_seconds"`
 }
 
 func ReadDevConfig(path string) (DevConfig, error) {
@@ -346,6 +371,8 @@ func (s *historyStore) load(ctx context.Context, a *AgentState) error {
 // admission are distinct transactions. No HTTP caller selects an event.
 type DMs struct {
 	delegationReady bool
+	computer        ComputerFactory
+	computerModel   ModelInterface
 	captureChild    ChildReader
 	childReady      bool
 	inspectReady    bool
@@ -381,7 +408,7 @@ func OpenDMs(ctx context.Context, d *Database, model ModelInterface, frames bool
 		p.Close()
 		return nil, dbFailure("child_schema", err)
 	}
-	return &DMs{delegationReady: delegationReady, inspectReady: inspectReady, captureChild: d.CaptureChild, childReady: childReady, signalRoom: signalRoom, pool: p, model: model, policy: d.policy, account: DevAccount(key), frames: frames, startMultiply: d.AsyncMultiply}, nil
+	return &DMs{computer: d.Computer, computerModel: d.ComputerModel, delegationReady: delegationReady, inspectReady: inspectReady, captureChild: d.CaptureChild, childReady: childReady, signalRoom: signalRoom, pool: p, model: model, policy: d.policy, account: DevAccount(key), frames: frames, startMultiply: d.AsyncMultiply}, nil
 }
 func (d *DMs) Close()          { d.callbacks.Wait(); d.pool.Close() }
 func (d *DMs) Account() string { return d.account }
@@ -421,6 +448,7 @@ func (d *DMs) Process(ctx context.Context) error {
 	// 群先核完整 SendMessage，再决定是否为独立 Pass，避免发布半个词。
 	m.frames = d.frames && !m.Source.Group && !m.Planning && !m.Work && !m.Resume && m.Target == "" &&
 		(m.Decision || len(m.groupChoices()) == 0)
+	m.Computer = m.Computer && d.computer != nil && d.computerModel != nil && len(m.Sources) == 1 && !m.Source.Group
 	m.host = d
 	a.store, a.dm, a.inputKey = s, &m, m.Source.ID
 	a.tool, a.toolsEnabled = m.sendTool(), true

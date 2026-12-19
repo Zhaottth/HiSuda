@@ -1,30 +1,10 @@
 # hisuda
 
-## 个人群聊开发分支
+本地开发使用 `main`，工程进度到 [V2-18](docs/reports/V2-18.md)，数据库迁移为 1–111。合并包含 [资料空间与文件预览](docs/reports/V2-09.md)、[个人群聊](#个人群聊开发分支)、[技能和脚本](docs/reports/V2-17.md) 以及云电脑更新。验收和外部服务授权以各批记录为准。
 
-2026-12-18，基于 `bc13c37`，使用 Goose 1–72。**个人群聊预览已通过人工验收（UI_APPROVED）。** 该分支按授权包含构建和运行所需的待验依赖，保留各项原验收状态。下方历史记录截至基线。
+## 本地开发
 
-- 私聊和个人群聊在同一会话列表。支持提及、消息接收状态、原消息表情和成员管理。主模型在单一 Go RunAgent 中判断意图，群名和稳定的群 ID 用于区分对话。
-- 预览中出现过首次拉人被拒、移人时两位搭档答复矛盾。已调整主模型的英文工具指令，受权时执行，无法执行自身移除时静默让位。服务端核对授权和成员版本后发布回执。用户确认修改后直接验收，修改后以受控模型回归，未再次付费实调。
-- T12.02 整卡及 T20.01 价格权益仍为 partial。T24.01、T24.02 仍为 blocked，首次体验六项交付未验。未验证真实多人渠道、设备画面、正式账单、核心短信或完整上下文。分支用于开发和复验，未部署。
-
-### 分支复验
-
-在独立导出的代码上使用 Go 1.27.5、`GOTOOLCHAIN=local`、`GOPROXY=off`、隔离 PostgreSQL 18.7 以及本机前端依赖。下列命令均退出 0。脚本自检不计入卡片结果。
-
-| 验证命令 | 结果 |
-| --- | --- |
-| `go build -mod=readonly ./...`、`go vet ./...`、`go test -count=1 ./internal/runtime ./internal/runtime/providers` | Windows 与 Linux 通过 |
-| `npm --prefix web run build` | 通过，lucide-react 的 use client 指令有打包警告 |
-| `bash tests/pg.sh go test -race -v -count=1 -run '^TestT1202$' ./...` | 17/17，含成员变更、消息回执、授权撤销和接续操作 |
-| `bash tests/pg.sh go test -v -count=1 -run '^TestT2001$/^pricing_entitlements$' ./...` | 23/23，含群额度、伪造、降级和撤权 |
-| `WEB_SESSION=groups WEB_REAL=0 bash tests/pg.sh go test -v -count=1 -run '^TestT1202$/^browser$' ./tests/live`，配合隔离测试会话运行 `npm --prefix web run test:e2e -- --grep '@T12.02'` | Chrome 1/1，含窄屏、提及、表情和群设置，服务端发布数量检查通过 |
-
-回退前停止新派发和计费，按原操作键核对未知结果及费用，保留历史迁移和回执。仅切回已验且不扩权的权益版本，禁止重复发送、执行或扣费。
-
-> **当前交付进度**：`V2-01`（T00.01–T02.01）`pass` · `V2-02`（T03.01–T04.02）`pass` · `V2-03`（T05.01–T05.03）`pass` · [V2-04](#v2-04-数据库与持久历史)（T06.01–03）`pass` · [V2-05](#v2-05-租约调度与恢复)（T07.01–04）开发域 `pass` · [V2-06](#v2-06-产品入口预算与身份)（T08.01、02、04、05）开发域 `pass` · **V2-07 验收 partial**（T09.01–03 已通过隔离开发域验收，T09.04 已实现，[浏览器界面已确认](docs/reports/V2-07.md#浏览器界面人工验收)，[付费私聊收信检查通过](docs/reports/V2-07.md#付费模型收信检查)，预测超时，真机触控按用户安排后移）。请勿从零重做已通过批次，详见 [AGENTS.md](AGENTS.md) 与下方各批记录。
-
-仅供本地开发。唯一命令入口是 `cmd/hisuda`。在仓库根目录用 PowerShell 运行，锁定本机 Go 1.27.5，不隐式下载工具链。
+在仓库根目录运行以下命令。`cmd/hisuda` 是唯一程序入口。Go 使用本机 1.27.5，前端依赖由 `web/package-lock.json` 锁定。
 
 ```powershell
 $env:GOTOOLCHAIN = "local"
@@ -37,9 +17,25 @@ go run ./cmd/hisuda --help
 .\hisuda.exe --version
 go test -v -count=1 ./...
 go vet ./...
+npm --prefix web ci
+npm --prefix web run build
 ```
 
 帮助和版本返回 0，不读配置、密钥，不联网。参数无效时向标准错误输出用法，返回 2。V2-04 起由 go.mod 与 go.sum 锁定依赖。Windows 上运行 `go test -race -count=1 ./...` 另需启用 cgo 和兼容的 C 编译器。
+
+完整 Go 测试需要空闲的回环端口 `8000`。已有预览运行时可在单独的网络命名空间内复验。需要 PostgreSQL 的用例通过 `tests/pg.sh` 运行，每次使用独立临时库，详见下方各批命令。
+
+## 历史验收索引
+
+旧分支名和进程号用于追溯当时的环境。复验时从 `main` 的仓库根目录开始，以本次临时环境为准。
+
+> V2-18 交接见 [V2-18](#v2-18-云桌面与示范隔离复验) 和 [逐卡报告](docs/reports/V2-18.md)。仅限本地隔离验证，未获 G 或用户界面签收，外部放行关闭。
+
+> V2-17 交接见 [V2-17](#v2-17-技能资源脚本与快照) 和 [逐卡报告](docs/reports/V2-17.md)。Goose 95。以下较早批次按当时进度保留。
+
+> V2-13 交接见 [V2-13](#v2-13-权益与首次体验) 和 [逐卡报告](docs/reports/V2-13.md)。以下保留前批记录。上一批交接见 [V2-12](docs/reports/V2-12.md) 和 [复验说明](#v2-12-子代理委派与自动化)。Goose 56。V2-12 四卡指定用例及单私聊点名委派已在受限开发域复验。前序记录见 [V2-11](docs/reports/V2-11.md) 和 [复验说明](#v2-11-信息查询文档与群聊)。当时为 Goose 43。前批 [V2-10](docs/reports/V2-10.md) 的设备核心、无头执行和换箱文件保留。V2-09 界面已于 2026-12-16 22:12 获 Terry 确认。下文按批保留当时记录。
+
+> **V2-01 至 V2-07 交付进度**：`V2-01`（T00.01–T02.01）`pass` · `V2-02`（T03.01–T04.02）`pass` · `V2-03`（T05.01–T05.03）`pass` · [V2-04](#v2-04-数据库与持久历史)（T06.01–03）`pass` · [V2-05](#v2-05-租约调度与恢复)（T07.01–04）开发域 `pass` · [V2-06](#v2-06-产品入口预算与身份)（T08.01、02、04、05）开发域 `pass` · **V2-07 验收 partial**（T09.01–03 已通过隔离开发域验收，T09.04 已实现，[浏览器界面已确认](docs/reports/V2-07.md#浏览器界面人工验收)，[付费私聊收信检查通过](docs/reports/V2-07.md#付费模型收信检查)，预测超时，真机触控按用户安排后移）。请勿从零重做已通过批次，详见 [AGENTS.md](AGENTS.md) 与下方各批记录。
 
 ## V2-01 本地交付
 
@@ -569,10 +565,10 @@ GET `/api/tasks/{id}/progress` 的可选 Snapshot-Cursor 使用 progress_cursor�
 
 [工程交接和实证](docs/reports/V2-09.md)。已快进至 4b841c6。T13.01 在本地工作树进行，整小时联测与账单未验，保持 partial。T22.04#core_sms 缺短信服务与测试手机，未启用。
 
-以下命令针对 codex/v2-09 的待验工作树。迁移链 26–30 已在隔离专库跑过，未作为可发布制品提交。WSL 的 Windows Git worktree 先按前述环境设置路径并在工作树根目录执行下列命令。每行测试各用新专库。
+以下命令起于 V2-09 的迁移 26–30。请按前述设置 WSL 工具路径，在 `main` 根目录复验。每行测试各用新专库。
 
 ```bash
-export GIT_DIR=$(wslpath "$(sed -e 's/^gitdir: //' -e 's/\r$//' .git)") GIT_WORK_TREE=$PWD
+unset GIT_DIR GIT_WORK_TREE
 unset HISUDA_LIVE HISUDA_OPENAI_TEST_KEY
 bash tests/pg.sh go test -race -v -count=1 -run '^TestT1301$' ./...
 bash tests/pg.sh plans go test -race -v -count=1 -run '^TestHistory(Range|Search)$' ./internal/runtime ./tests/live
@@ -584,3 +580,512 @@ WEB_SESSION=files bash tests/pg.sh go test -timeout=0 -v -count=1 -run '^TestT15
 最后一行会等待浏览器，先在 Windows 执行 `npm --prefix web run build`，使用 T09.03 的隔离证书和账号步骤，WEB_REAL=0，筛选 `npm --prefix web run test:e2e -- --grep '@T15.02'`。人工预览用 WEB_SESSION=file-preview。只对本轮 live.test 核实身份和监听后发 TERM。不要打印临时账号、导出 Cookie 或修改系统证书。原 10 分钟授权不延长。
 
 客户服务仅在指定独享私有绝对目录 HISUDA_FILE_VOLUME 并具备明确授权时开放账户文件。当前测试上限为 16 MiB，服务端单文件最多 64 MiB，图片最多 12 MiB。账户文件在资料空间的全部页，本页资料仍仅在本页。私聊分享、撤销和版本删除均需确认。公开分页查词使用 POST /api/rooms/{room_id}/messages/search，正文为 version=1 和 term，续页提交原 Snapshot-Cursor 及扫描到的 through 作为 After-Seq。旧游标返回 410 后重新获取。查询不更新已读或启动推理。
+
+## HS2-MW1 · MW-02 任务停止范围（隔离验证）
+
+[独立部分报告与清单](docs/reports/HS2-MW-02.md) 适用于 `codex/mw-02`。此树只带入 V2-09 与 MW-01 所需的后端和测试基线。未开始 V2-09 的界面复验，未开放模型派发，整批仍待验。
+
+- 原 `POST /api/tasks/{id}/cancel` 必须带 Idempotency-Key、version=1 和 expected_revision。仅 resume 带 pause_revision。不要传 scope、cascade、控制来源或巡检凭据。受权顶层 work 控制整根，子任务控制自己的子树，叶子只影响自身。暂停和恢复沿用原入口。
+- 受理回执沿用 revision、scope 和 outstanding，停止详情见 `stop_receipt` 的 version、status、cancel_epoch、unresolved。accepted 表示阻断推进。外发结果按原键另核，不推断退款或撤回。原键重放返回原回执。另一控制已生效或交付已完成时，新键只读终态并记录观察。巡检另需专门许可，测试只由专库夹具登记，未接入客户端或模型。
+- 在本隔离工作树根目录按前述 WSL 路径装配 Go 1.27.5、PG 18.7 及 Git 工作树变量。清除实调、预测实调和 WEB_SESSION，串行运行。每条命令独立启停临时专库与回环测试服务，不需要 Web 预览。
+
+```bash
+export GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-mod=readonly WEB_REAL=0
+unset HISUDA_LIVE HISUDA_OPENAI_TEST_KEY HISUDA_DEV_TOOLS WEB_SESSION PREDICTION_LIVE PREDICTION_CASE
+bash tests/pg.sh go test -race -count=1 -v -run '^Test(T1004|Plan.*|TaskStopScope)$' ./...
+bash tests/pg.sh plans go test -race -count=1 -v -run '^(TestPlanControls|TestPlanConcurrent|TestTaskStopScope)$' ./...
+bash tests/pg.sh history30 go test -race -count=1 -v -run '^(TestPlanControls|TestPlanConcurrent|TestTaskStopScope)$' ./...
+git diff --check
+```
+
+plans 继续从 4b841c6 的 Goose 25 升级。history30 从本树未改的前 30 个 SQL 和校验过的原 release 清单重建 30，运行原版 TestPlanControls，升级后核对原回执。回退先停新增调用，保留既有控件、迁移与审计，待核效果禁止重发。
+
+## HS2-MW1 · MW-03 连续追问与受限上下文
+
+在 `main` 根目录使用 [本批报告](docs/reports/HS2-MW-03.md) 的 WSL 环境，按下列顺序串行运行。只用专库及受控模型。来自 MW-02 的 history30 及新增 history31 均从 bc13c37 取旧客户源码，用实测校验的原迁移清单建立测试库和旧回执。升级后复核回执、并发迁移和重复应用。
+
+```bash
+bash tests/pg.sh plans go test -race -v -count=1 -run '^(TestTaskContextBatch|TestTaskContextFile|TestHistoryRange|TestHistorySearch|TestT1301)$' ./...
+bash tests/pg.sh go test -race -v -count=1 -run '^TestWindowReentry$' ./tests/live
+bash tests/pg.sh go test -race -v -count=1 -run '^TestWindowRevoked$' ./tests/live
+bash tests/pg.sh go test -race -v -count=1 -run '^TestWindowShortPairs$' ./tests/live
+bash tests/pg.sh plans go test -race -v -count=1 -run '^TestT1502$/^file_access$' ./...
+bash tests/pg.sh history30 go test -race -v -count=1 -run '^TestTaskContextBatch$' ./tests/live
+bash tests/pg.sh history31 go test -race -v -count=1 -run '^(TestPlanControls|TestPlanConcurrent|TestTaskStopScope)$' ./tests/live
+```
+
+- 原 HTTPS 消息接口、幂等键和房间序号不变。Goose 32 由当前 DMs.Process 带 TurnVersion=2 领取。按同一 Bot、会话、本人、房间、授权与受众代次核对来源。普通多问按 answered 列出已完整答复的输入 ID，单次修改另用 amend_source。帧 seal 同样支持 answered。未获正式发布或动作回执的来源保留，旧模型私有文本不作公开答案。
+- task_index 是模型的受权动态数据。内部 context.jsonl 复用中间文件、正式附件版本和原文范围。低权 ReadTaskContext 必须绑定运行中的任务租约及 files.task，受权策略 handoff_read_tokens 未配置或为零时关闭。第一次只返回目录，续读限同一版本和当前批准片段，按 UTF-8 字节保守估计。更换连接重新核验，失效后先查当前授权目录。仅开发专库显式配置测试上限。
+- 只在隔离树验证，未接主副模型真实派发。回退先停领取，核实未知效果并保留来源、回答、已提交动作、文件目录和账务。旧进程无法按原参数领取新版 DM。禁止回写历史迁移或重发。
+
+## HS2-MW1 · MW-04 一次决策与任务受理
+
+在 `main` 根目录按 [MW-04 报告](docs/reports/HS2-MW-04.md) 设置 WSL 离线环境。使用本机 Go 1.27.5 与 PG18 隔离专库，按顺序执行。history32 核验原 32 份迁移和清单，在原库上由支持多来源合同的客户写入控制回执，再并发升级至 33，比较回执摘要。
+
+```bash
+bash tests/pg.sh plans go test -race -count=1 -v -run '^(TestTaskAction.*|TestDM|TestFrameInterruption|TestFrameRestart|TestFrameAct|TestPlanAmend|TestPlanControls|TestPlanConcurrent|TestPlanCapacity)$' ./...
+bash tests/pg.sh history32 go test -race -count=1 -v -run '^(TestTaskActionReceipt|TestPlanControls|TestTaskStopScope)$' ./tests/live
+git diff --check
+```
+
+- 开发域以当前客户授权 task.action 开启原生 TaskAction@1。通过一次主模型请求接收 task_description、actions 和 reply。纯聊天仍可公开分段。动作回执不符时仅公开服务端核实的结果。免发依据取受信授权快照中的 reply_policy=on_completion，失败仍通知。原附件交付、审批、改稿与控件路径保留。
+- 本地新工作仍须命中 task.work 的 work_hash、task.plan、已授权的步骤与现有异步执行器。仅用于既有算术实证。其他 Bot 候选取同一授权里的 delegate_bots 和当前归属，尚无真实消费者时明确返回不可用。没有外发、实调或生产开关变更。
+- 客户加急调用 `POST /api/tasks/{id}/totop`，沿用登录、同源、Idempotency-Key 与 `{"version":1,"expected_revision":1}`，示例版本应替换为实际任务修订。需 task.plan、task.totop 和当前工作权限。回执含 task_id、revision、queue_generation、adjusted、status 和 waiting_reason。加急只影响当前代次。领取后不继承。原控件与聊天共用服务端操作。
+- 回退先冻结新领和派发，保留原回执和待核费用，核对后只允许前向修正。未提交，未变更 Web，V2-09 人工待验不变。
+
+## V2-10 设备身份与沙箱执行
+
+在 `main` 根目录按 MW-04 的 WSL 环境设置工具路径。固定本机 Go 1.27.5、PG 18.7、GOTOOLCHAIN=local、GOPROXY=off、GOFLAGS=-mod=readonly。每行独占一个专库。不要设置实调开关，下面的检查不使用外部模型。完整命令和缺项见 [工程报告](docs/reports/V2-10.md)。
+
+```bash
+bash tests/pg.sh go test -v -count=1 -run '^TestT1703$/^device_core$' ./...
+bash tests/pg.sh history33 go test -race -v -count=1 -run '^TestT1703$/^device_core$' ./...
+bash tests/pg.sh go test -race -v -count=1 -run '^TestT1601$/^(config|mtls|restart|server_cli)$' ./...
+```
+
+设备登记仅面向专库明确授予 device.manage 的受控开发端。沿用客户 HTTPS 登录、Origin、写入幂等键及 version=1。GET /api/devices 查本人设备。POST 同路径传 capabilities，限 view 和 control。另一登录会话须属于同一用户。在 /api/devices/{id}/tickets 提交 purpose 和当前 control_epoch，分别核对 device.view 或 device.control。登记会话在 /redeem 提交同一用途、代次和一次性 ticket。短票 30 秒到期，观看不取得控制。控制方归还或撤销时在 /control 传 control_epoch 和 action（handback 或 revoke）。控制权变化后旧代次失效。只验设备登记、签票与兑换，未接屏幕、输入或 Skydive。〔本行后半据 V2-10 代码与测试补写〕
+
+同一个构建产物通过 `hisuda host --config deploy/host.toml` 在独立受限身份下运行。该开发配置只允许回环，端口 0 由系统分配，启动行给出实际地址与本次 boot_id。Host 专属 HISUDA_HOST_CERT、HISUDA_HOST_KEY、HISUDA_HOST_SERVER_CA、HISUDA_HOST_CUBE_CA 分别指向本次身份的证书、私钥、Server 信任根和 Cube 网关信任根。与 Server 分开保管，禁止复用旧身份。按 tests/live/t16_01_test.go 核对双向 TLS、作用域、过期与重启后旧许可拒绝。〔本行后半据 V2-10 代码与测试补写〕
+
+Server 侧单独运行 `hisuda serve --config PATH --check-host`，使用 HISUDA_PROBE_CERT、HISUDA_PROBE_KEY、HISUDA_PROBE_HOST_CA 所指的专用证书、Ed25519 私钥和信任根。PATH 为独立 TOML，字段含 tenant、resource、policy_epoch、generation、dispatch_generation、address、boot_id、effect_id 和 operation_key。address 使用本次实际 IP 与端口，代次和范围与 Host 保持一致。配置上限 4096 字节，拒绝未知字段。探针只查健康状态，不开放客户监听或创建用户任务。同键重放被拒，未知结果先查证。实际节点限制见 [V2-10 报告](docs/reports/V2-10.md)。〔本行后半据 V2-10 代码与测试补写〕
+
+### 本机 WSL2 专用测试节点
+
+只供本机 Ubuntu-24.04 的 hs210 环境使用。前提为已验的 v0.9.0 包、专用 XFS、KVM、TLS 网关和无头模板 `hisuda-headless-4141e08`。不需要额外虚拟机。证书有效期见本机证书，过期即停。不要加载原 probe.env 或旧管理授权。先在工作树根目录的 PowerShell 启动一次性会话。
+
+```powershell
+wsl.exe -d Ubuntu-24.04 -u root -- bash tests/hs210-session.sh start
+```
+
+**启动异常**　本机多次发生 Cubelet 初启挂载命名空间失败，未解决。启动非零先停测试，保留当次 /run 会话。仅当确认启动前库存为零、未发任何变更请求、Cubelet 未在运行、专属挂载和依赖服务正常、失败仅限 Cubelet 启动时，可用同一会话单独执行 `wsl.exe -d Ubuntu-24.04 -u root -- systemctl start hs210.target`，再运行 `wsl.exe -d Ubuntu-24.04 -u root -- /opt/hisuda-v210/check-inventory` 并核对模板。禁止遇到业务超时套用此方法重建实例。
+
+核实 NODES_SCANNED 1/1、SANDBOX_COUNT 0、指定模板 READY。回到工作树根目录的普通 WSL 会话，沿用 MW-04 报告本机工具链路径，逐行独占运行。env 只给路径和端点，切勿输出文件内容。无节点时不能用无匹配、跳过或单独文件服务测试作通过证据。
+
+```bash
+(
+  set -euo pipefail
+  export GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-mod=readonly
+  unset HISUDA_LIVE HISUDA_OPENAI_TEST_KEY PREDICTION_LIVE PREDICTION_CASE WEB_SESSION HISUDA_DEV_TOOLS HISUDA_WEB_ROOT HISUDA_FILE_VOLUME
+  unset GIT_DIR GIT_WORK_TREE
+  test "$(git branch --show-current)" = main
+  test "$(go env GOVERSION)" = go1.27.5
+  source <(bash tests/hs210-session.sh env)
+  bash tests/pg.sh go test -race -v -count=1 -run '^TestT0805$' ./tests/live
+  bash tests/pg.sh history33 go test -v -count=1 -run '^TestT1703$/^device_core$' ./...
+  bash tests/pg.sh go test -v -count=1 -run '^TestT1601$' ./...
+  bash tests/pg.sh reentry go test -race -v -count=1 -run '^TestT1003$' ./tests/live
+  bash tests/pg.sh go test -v -count=1 -run '^TestT1602$' ./...
+  bash tests/pg.sh go test -v -count=1 -run '^TestT1604$' ./...
+  bash tests/pg.sh plans go test -v -count=1 -run '^TestT1502$/^file_access$' ./...
+  bash tests/pg.sh go test -v -count=1 -run '^TestT1605$/^box_exec_files$' ./...
+  git diff --check
+)
+```
+
+完成后在工作树根目录 PowerShell 运行 `wsl.exe -d Ubuntu-24.04 -u root -- bash tests/hs210-session.sh stop`。脚本先确认零实例，再停专属单元、检查 34430–34432 和 XFS、删除本轮临时身份。库存异常时先按原操作查证，禁止盲重建或抹除状态。
+
+### 设备和 Box 的受限调用
+
+原只读 Host 不配 `HISUDA_HOST_BOX_DIR`。本机专库由测试装配单租户节点，给 Host 独立私有目录、`HISUDA_HOST_BOX_MANAGEMENT`、`HISUDA_HOST_BOX_DATA`、`HISUDA_HOST_BOX_TEMPLATE` 和两项临时凭据文件路径 `HISUDA_HOST_BOX_KEY`、`HISUDA_HOST_BOX_INIT`。管理端口 34431，数据端口 34432，健康端口 34430。Host 的租户、策略、启动代次和证书须与签发方相符。普通客户 Server 仅装配签发身份、`HISUDA_BOX_ENDPOINT`、`HISUDA_BOX_BOOT`、`HISUDA_BOX_MODE=headless` 和私有 `HISUDA_FILE_VOLUME`。关闭入口不影响历史文件读取。Host 状态与本次独立身份须一起保留到查证和回收完毕。
+
+客户使用原 HTTPS 会话、Origin 和 Idempotency-Key。在 `POST /api/boxes` 提交版本 1、bot_id 和 action，获 202 后只按 `GET /api/boxes/{effect_id}` 查结果。open 只接受 1000 毫核、1024 MiB 的无头规格。其余动作需 box_id 与 generation。connect、probe、destroy 控制生命周期。shell、pty、input、resize、poll、kill 操作原句柄。mount 按 version_id、sha256、相对 path 和可选 task_id 装入只读副本，save 走原卷上传、扫描和提交，单次 1 MiB。按工作区内的授权隔离 Bot，文件失效后不再发放该代读写权。未知效果保留占用，不能用新键重试。回退以 `HISUDA_BOX_MODE=drain` 禁新执行，保留原操作核实、poll、kill、destroy。详见 [V2-10](docs/reports/V2-10.md)。
+
+## V2-11 信息查询、文档与群聊
+
+在 `main` 根目录复验，固定 Go 1.27.5、GOTOOLCHAIN=local、GOPROXY=off。按上节配置 WSL2 路径、Git 变量及隔离 PG，每次只用一个新专库。测试不需要外部模型授权。按 [逐卡证据和限制](docs/reports/V2-11.md) 检查子项及退出码。
+
+```bash
+# 仅允许无凭据公开只读访问时使用。第二个开关指定本机已有的回环 CONNECT 出口。
+HISUDA_TEST_PUBLIC_READ=1 HISUDA_TEST_LOCAL_CONNECT=1 bash tests/pg.sh go test -v -count=1 -run '^TestT2201$' ./...
+# 单独按上节为办公件启动和核验新节点会话。仅子进程使用本轮授权路径。
+(
+  set -euo pipefail
+  source <(bash tests/hs210-session.sh env)
+  bash tests/pg.sh go test -v -count=1 -run '^TestT2202$' ./...
+)
+# 核对零实例并按上节停止专用节点。以下两项无需节点。
+bash tests/pg.sh go test -v -count=1 -run '^TestT1201$' ./...
+bash tests/pg.sh go test -v -count=1 -run '^TestT1202$' ./...
+git diff --check
+```
+
+公开读只支持白名单站点，跳过 public_read 时不能算通过。行情及比价当前仅测样本。办公件限内置模板和已授权的无头 Box，下载后打开验证独立记录。没有接到真实副模型的部分保持关闭。
+
+仅在开发专库用显式授权复验。Bot 生命周期走 POST `/api/bots/{id}/lifecycle`，操作包含 version、expected_revision 和 action。主位允许 PATCH `/api/account` 显式清空。个人群通过 POST `/api/groups` 提交 version、title、bots，最多六名且受已有 Bot 配额约束。消息沿用 `/api/rooms/{id}/messages`，mentions 可给成员 ID 数组，反应走同房间 reactions 的显式 active。写入均带原身份、Origin 和 Idempotency-Key。第二名真人与外来 Bot 禁止加入。用户没有新的界面验收项。
+
+回退先停新增工作入口、收回新群发言权限，查询已受理任务与未知效果。保留原会话、正式文件和旧消息读取，禁止按猜测重发、重做或重扣费。数据库只向前迁移至 43。
+
+## V2-12 子代理、委派与自动化
+
+只在 `main` 和隔离 hisuda_test 库复验。见 [分卡证据和阻塞](docs/reports/V2-12.md)。Windows 和 WSL 的 HTTPS 用例共用 localhost 8000，串行执行。沿用上文 WSL2 的 Go 1.27.5、PG 18.7 与 Git 工作树设置。在工作树根目录逐行运行，脚本每次创建独立专库，不使用 live 模式。
+
+```bash
+export GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-mod=readonly
+HISUDA_TEST_PUBLIC_READ=1 HISUDA_TEST_LOCAL_CONNECT=1 bash tests/pg.sh go test -v -count=1 -run '^TestT1101$' ./...
+bash tests/pg.sh go test -v -count=1 -run '^TestT1102$' ./...
+bash tests/pg.sh go test -v -count=1 -run '^TestT1203$' ./...
+bash tests/pg.sh go test -v -count=1 -run '^TestT1801$' ./...
+bash tests/pg.sh go test -race -v -count=1 -run '^TestChildNoReceipt$' ./...
+bash tests/pg.sh go test -race -v -count=1 -run '^TestChildExpiredReceipt$' ./...
+bash tests/pg.sh go test -race -v -count=1 -run '^TestChildDeadline$' ./...
+bash tests/pg.sh history53 go test -race -v -count=1 -run '^TestT1203$' ./...
+bash tests/pg.sh history54 go test -v -count=1 -run '^TestChat(Experience|TextBoundary)$' ./tests/live
+bash tests/pg.sh history55 go test -race -v -count=1 -run '^Test(RecipientDM|ChatExperience|ChatTextBoundary)$' ./tests/live
+bash tests/pg.sh go test -race -v -count=1 -run '^(TestTaskAction.*|TestTaskStopScope|TestTaskContext.*|TestPlanAmend|TestPlanCapacity|TestPlanControls)$' ./...
+bash tests/pg.sh go test -race -v -count=1 -run '^(TestT1201|TestT1202)$' ./...
+bash tests/pg.sh go test -race -v -count=1 -run '^TestChildStopRace$' ./tests/live
+bash tests/pg.sh go test -v -count=1 -run '^TestChildObservation$' ./tests/live
+bash tests/pg.sh go test -v -count=1 -run '^TestChildBurst$' ./tests/live
+git diff --check
+```
+
+逐项看目标包的 RUN、PASS、SKIP。Goose 56 已通过四条指定命令，授权限隔离开发库，外部放行仍受限。未知调用保留争议额度，三个回执测试及并发停止测试分别建库。TestChildDeadline 等待真实的 45 秒模型期限，响应由本地受控模型提供。
+
+- 聊天主模型沿 TaskAction 直接派本 Bot 或指定受权目标。须新授权 task.action、task.work、task.plan、task.child 和 files.task，并核对输入摘要、交付证据、读取预算及前台预留。详见 tests/live/t11_01_test.go 的专库设置。工作者沿 run.pick 用独立会话读取受权 context.jsonl，按绑定原文的 work_delivery 选择原文、纯文本、结论或已授权文件加摘要。公开读限独立授权的 page，专库复验用不带身份的 127.0.0.1 回环 CONNECT 10808，需 Xvfb、xauth、xmessage、xwininfo。截图只捕获专用测试显示器。分项另需 task.parts 及绑定原文的 work_parts.goal、count，限 2–8 份独立工作。新根可按专用授权 work_tokens 设置共享总量，最多 32768，默认 4096，不增加费用上限。没有给聊天模型挂工作工具。
+- 同根含首位在内，默认活跃上限 3，首启上限 8。root_workers、root_starts、bot_workers、account_workers 可收紧。work_parts.nested 表示首位等待孙代，replace_empty 只替换可证明为空的失败分项。SteerChild 仅送修订索引。巡检需 task.inspect，child.stall_timeout_seconds 默认 900 秒。停止另需 task.inspect.stop、匹配的 inspection_stop.failure_key 和至少两次连续失败证据。用户、控件与巡检共用 app.request_cancel。
+- 连续文字派活须在隔离库新授 task.chat_text，chat_room 绑定主 Bot 本人私聊。该范围与逐条 work_hash、共享文件、工具取证互斥。可另授 dm.history 读本会话授权内已发布问答，work_tokens 限制根预算。私聊里确认方案时，本 Bot 工作侧获得主模型本次简述和本轮原文。跨 Bot 只发获准分工及本条原文，结果回到原会话。chat_parts 仅在 task.parts 和预先批准的 goal 同时满足时按指定 count 分配。测试参见 tests/live/t12_03_test.go。
+- 同一账户私聊的 start 携带 target_bot_id 时，服务端按本次 task.delegate、task.accept、delegate_goal 和 delegate_bots 核权。仅当新授的单私聊文字范围不含固定 delegate_goal 时允许主模型提出新的单跳目标。逐跳检查 delegate_route 中的 bot、version、assignment、accept、available。最多三跳，原 Bot 和祖先不可重入。只有接收方可另用独立工作会话认领。普通来信需 peer.send 和 peer.receive，peer 绑定收件人、配置版本、原文、类型和优先级，只能由授权工作侧转交。ack 静默，明确授权的 receive_capability 问询仅回一次接收能力，不接受任务。见 tests/live/t12_03_test.go。只在测试库以新身份配置，禁止沿用旧授权。
+- 本人单私聊另授 task.reply_dm 时，主模型在 start 里用 target_bot_id 点名，并选择 delivery。recipient_dm 表示由接收搭档从自己的默认私聊发给本人，origin 或历史省略值表示回原对话。两种方式各只交付一次。须同时在 chat_bots 与 delegate_bots 内，配置该搭档的一跳 delegate_route 或按 Bot ID 索引的 delegate_routes。禁止自报房间，撤权不改投。私聊单项文字可显式授 text_output=1536，要求 work_tokens 至少 8192，受原成本预留上限约束。长度不足不重试。
+- 聊天里普通单项不显示任务框，保留审批、暂停恢复和异常提示。多项工作在首句后显示，分项取真实状态。免发和历史审批沿用原消息关联。本轮 UI 待用户预览。
+- 规则使用同源客户 POST `/api/automations`，携带 Idempotency-Key、version=1、bot、input、timezone、schedule、sources、start、end、budget、count、misfire、overlap、mode。input 绑定已授权、已答且未执行动作的私聊原文。要求 automation.run、与版本匹配的工作授权及规则预算。支持 IANA 时区、每日 `m h * * *` 或 `@every 60s` 一类 1 分钟至 24 小时的整数秒间隔，纯渠道可留空。开始结束为 Unix 秒，最多 31 天、100 次、8 个不同来源，按 OR 命中。misfire 可取 skip、coalesce、catch_up，重叠可取 skip、queue、replace。off、observe、auto 分开核权。reproduction 必须带单项授权引用，目前缺隔离执行器，只留拒绝记录。
+- 停用使用同源客户 POST `/api/automations/{id}/disable`，带版本、revision 及幂等键。独立签名端 POST `/api/webhooks/automation`，仅收 application/json 的 rule、revision、source、id、timestamp 和原始正文的 Ed25519 十六进制 X-Signature。不得夹带登录态。签名测试只用即时生成的测试身份和本次证书，未连接外部厂商。
+- 仅专库管理者可在回退时执行 `UPDATE run.worker_gate SET draining=true WHERE singleton`。先冻结新领取，保留控制和查证通道，按事件、代次、原 Effect 和账务逐笔核对。在途未知不重放。不得降库、启用样例兜底或将工作交还主模型。
+
+## V2-13 权益与首次体验
+
+2026-12-17，`codex/v2-10` 的在途组合，Goose 59。详见 [逐卡证据、缺项与回退](docs/reports/V2-13.md)。仅 T20.01 的价格权益门有本地实现和命中测试，真实主副模型费用缺证，仍为 partial。T12.02 未整卡通过，T24.01 不开放。T24.02 另缺核心短信、T13.01 整卡、行情和正式文档交付。没有新的六选一页面或欢迎消息。保留 V2-12 的待验 UI。
+
+在工作树根目录沿用上文的 WSL2 Git 变量和本机 Go 1.27.5、PG 18.7 路径。串行执行，每条都用新专库，不用 live、不启动外部节点。查看 `=== RUN` 和末级 `PASS`，脚本自检、旁包或空匹配均不得计为目标通过。
+
+```bash
+export GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-mod=readonly
+unset HISUDA_LIVE HISUDA_OPENAI_TEST_KEY WEB_SESSION PREDICTION_LIVE PREDICTION_CASE HISUDA_DEV_TOOLS HISUDA_WEB_ROOT HISUDA_FILE_VOLUME
+bash tests/pg.sh go test -v -count=1 -run '^TestT2001$/^pricing_entitlements$' ./...
+bash tests/pg.sh go test -v -count=1 -run '^TestT2401$' ./...
+bash tests/pg.sh go test -v -count=1 -run '^TestT2402$' ./...
+git diff --check
+```
+
+T20.01 的 20 个末级用例实际通过，两个 T24 命令均为零匹配。可用 `bash tests/pg.sh history56 go test -race -v -count=1 -run '^TestT2001$/^pricing_entitlements$' ./...` 核对旧回执。保留 1–59，运行时只使用完整迁移链，勿单独停在 57 或 58。
+
+- 登录后在开发专库读 `GET /api/catalog/plans?region=TW`、`GET /api/billing/entitlements`、`GET /api/billing/quotas`。TW 仅是测试地区。缺少发布记录时目录为空，未绑定套餐或无计量基础时没有可用模式。原开发合同按原边界读取。不在页面查询时发放套餐、启动陪伴窗口或调用模型。
+- `POST /api/skydive/sessions` 仅接拒绝预检。版本白名单默认关闭。未接通独立路由和设备，所有路径均不创建高级会话。普通观看票只证明开发设备授权。
+- 原任务私有快照在存在暂存时返回 `changes`。`POST /api/tasks/{id}/changes` 由同一本人会话授权，携操作键及 `version=1`、`source_id`、`expected_revision=1`、`action=withdraw` 或 `apply`。采纳须恢复工作额度并重新核对原消息、授权、要求版本与未决效果。人工暂停或审批不自动解除。
+- 回退先停止领取、派发及新增操作。原键核账，未知项继续冻结。只允许在原有效授权内切换到有证据且不扩权的历史权益快照。回退生成新授予记录，不改旧账，不降库，不重发、重做或重扣。不得复用之前的实调或设备授权。
+
+### V2-12 与 V2-13 补测记录（Goose 62）
+
+2026-12-17，沿用同一工作树。V2-12 的子代理、同账号委派和自动化保留原验收范围。主模型可在本人单私聊授权的单跳路线中读取可选分工和可用标记，仍由主模型选择。接单与副模型领取继续核对版本、预算和并发。个人群增加付款人通知、私聊先行和浏览器界面。UI_REVIEW_PENDING，见 [V2-12 续验](docs/reports/V2-12.md#goose-62-委派与群聊续验)。
+
+以下在工作树根目录按上文设置 WSL2 和 Go。每行独立建库，串行运行。仅第一行开启无身份的固定公开源读取。测试前确认本机回环 CONNECT 可用，禁止带会话或用户资料。未启用该开关时不计页面实证。
+
+```bash
+HISUDA_TEST_PUBLIC_READ=1 HISUDA_TEST_LOCAL_CONNECT=1 bash tests/pg.sh go test -v -count=1 -run '^TestT1101$' ./...
+bash tests/pg.sh go test -v -count=1 -run '^TestT1102$' ./...
+bash tests/pg.sh go test -v -count=1 -run '^TestT1203$' ./...
+bash tests/pg.sh go test -v -count=1 -run '^TestT1801$' ./...
+bash tests/pg.sh go test -v -count=1 -run '^TestT1202$' ./...
+bash tests/pg.sh history61 go test -race -v -count=1 -run '^TestT1202$' ./...
+bash tests/pg.sh history59 go test -race -v -count=1 -run '^TestT2001$/^pricing_entitlements$' ./...
+```
+
+- 本人受权群入口在聊天列表顶部。群组图标仅在已获 group.chat 及所需个人权限后显示。GET `/api/groups` 查询本人可见群和最近 32 条本人通知。建群、发送、点赞沿用原站内 HTTPS 事务，授权外成员、他人和超限请求仍被拒绝。群聊不会用私聊陪伴额度。
+- 浏览器自动化先在 Windows 运行 `npm --prefix web run build -- --emptyOutDir=false`。WSL2 执行 `WEB_REAL=0 WEB_SESSION=groups bash tests/pg.sh go test -v -count=1 -run '^TestT1202$/^browser$' ./tests/live`。按上文 T09.03 注入本轮隔离浏览器测试资料，运行 `npm --prefix web run test:e2e -- --grep '@T12.02'`。核实该轮 live.test 的 PID、工作目录和端口后发送 TERM，等待群内发布计数与专库自检。该模式仅验浏览器，不能替代六个服务端子项。
+- 迁移仅追加至 62。不要停在 60，其通知表的强制行级策略由 61 补齐。费用仍为本机合成输入。首次体验两张卡仍未获依赖放行，报告见 [V2-13 续验](docs/reports/V2-13.md#goose-62-权益与前置复测)。
+
+### 同级群聊与接收状态（Goose 63）
+
+本轮替代 62 的独立群聊入口。列表上方的群图标仅用于建群。群与私聊同列，点开共用消息区。已授权的搭档可在本人单条私聊中根据明确指令提议建群。顺序不同的同一成员集合打开原群。已读须有本条输入的主模型成功回执，群内表示至少一位搭档已处理。证据及回退见 [T12.02 续验](docs/reports/V2-12.md#goose-63-同级群聊与接收状态)。
+
+```sh
+bash tests/pg.sh go test -v -count=1 -run '^TestT1202$' ./...
+bash tests/pg.sh history62 go test -race -v -count=1 -run '^TestT1202$' ./...
+WEB_REAL=0 WEB_SESSION=groups bash tests/pg.sh go test -v -count=1 -run '^TestT1202$/^browser$' ./tests/live
+```
+
+浏览器按上文使用 Windows 构建 `npm --prefix web run build -- --emptyOutDir=false` 和本轮临时身份，执行 `npm --prefix web run test:e2e -- --grep '@T12.02'`。最后核实本次进程后结束服务并检查群内计数。手工体验另用 `WEB_REAL=0 WEB_SESSION=groups-preview bash tests/pg.sh go test -timeout 35m -v -count=1 -run '^TestT1202$/^preview$' ./tests/live`，30 分钟内有效，不计入自动化结果。受控预览可在阿澄私聊输入“帮我和小舟建一个群，叫周末出发”。模型使用测试数据，其他措辞可能只收到普通回复。
+
+### 群内提及与气泡表情（Goose 64）
+
+现行预览方式取代上一节的 groups-preview。群内 @ 弹出成员菜单，右键或长按搭档消息贴表情，再点角标取消。Bot 也可以只贴表情。由主模型判断，发送和接收走原房间与消息 ID。详见 [64 复验及调用记录](docs/reports/V2-12.md#goose-64-群内提及与气泡表情)。
+
+离线回归使用 `bash tests/pg.sh history63 go test -race -v -count=1 -run '^TestT1202$' ./...`。非付费浏览器测试沿用上节 groups 和 @T12.02，须同时检查实际发送内容和服务端计数。此模式仅按序提供自动化协议结果，不用于人工试聊。
+
+OpenAI 交互窗口仅在本次明确授权下运行。用受限父管道将开发凭据只注入对应子进程。入口为 `WEB_REAL=1 WEB_SESSION=groups-live bash tests/pg.sh live T12.02 go test -timeout=35m -v -count=1 -run '^TestT1202$/^preview$' ./tests/live`。仅授权本轮新建的本机隔离账号，最长 30 分钟。人工发送会产生真实费用，结束后按原流程关闭本次服务与临时库。禁止沿用旧身份、自动重试待核请求或把测试输入当成交互回复。
+
+### 私聊指示群发与头像反馈（Goose 66）
+
+2026-12-17 本机预览使用迁移 1–66。新建个人测试身份，模型使用 OpenAI `gpt-6.3-astra`、`low`。内部工具、工作、摘要和巡检指令为英文，保留中文界面、用户原话与群名。旧迁移仅供历史校验。
+
+- 新预览有阿澄、小舟和小满。与小舟私聊，说明要和阿澄一起建群、先等确认，再单独确认。可以让小舟到刚建的群问好，或者点明已有群的完整群名。只有 `group.post`、`group.chat` 等当前授权齐全、同一真人拥有且小舟在群内时才提供群发候选。仅合成测试账号启用这条授权。未开私聊历史时，不能从前文补成员。
+- 入群后可输入 @ 选人。普通问候无需自动接力，需要讨论时仍受原轮次和消息上限约束。接收前显示“发送中”，只有发布回执确认后才显示“已发到群聊”。群发不额外生成私聊答复。
+- 在搭档的消息上右键或长按贴表情，换选会替换，再选同一个可取消。头像短暂显示三点再做表情。减少动态时直接显示静态表情，照片保持静态。贴表情不触发推理。Bot 是否主动给消息点赞由当轮主模型决定。
+
+本机 Go 1.27.5，`GOTOOLCHAIN=local`、`GOPROXY=off`。在根目录分别运行 `bash tests/pg.sh history65 go test -race -v -count=1 -run '^TestT1202$' ./...` 和 `npm --prefix web run build -- --emptyOutDir=false`。受控 Chrome 沿用上节隔离流程，选择 `@T12.02`。付费复验只在新授权下运行，详情见 [聊天复验记录](docs/reports/V2-12.md#goose-66-私聊指示群发与头像反馈)。
+
+退回前先停新派发和计费，查清在途效果。关闭新增群发授权后不得自动改发私聊。保留回执、历史数据和已应用迁移，不重放消息。UI_REVIEW_PENDING。
+
+### 群成员管理（Goose 67）
+
+2026-12-17 预览反馈。新建授权的本人个人群支持以下操作。界面入口为群聊顶部的群名，桌面和窄屏相同。
+
+- 选择“添加”纳入本账号可用搭档，选择“移出”后确认。成员变化会同步群头像和 @ 列表。保留 1 到 6 位搭档。
+- 在群里可以直接说“@阿澄 把小舟也拉进来”或“@阿澄 把小舟移出本群”。一次明确指定一位名字唯一的搭档。主模型决定是否执行。管理工具没有移除整个群的权限。
+- “移除群聊”需要本人再次确认。群归档后从列表移除，原记录留存于数据库，没有恢复入口。搭档和私聊保留。同一成员以后重新建群不会重开已归档历史。
+- 群变更需要当前 `group.manage`、群聊等授权和本人白名单。群内仍在处理消息、工作或有未知效果时先核实状态。请求未确认先查原群，不自动重发。预览身份退出即回收。
+
+用 `bash tests/pg.sh history66 go test -race -v -count=1 -run '^TestT1202$' ./...` 回归，构建与 Chrome 测试沿用前节流程。授权下的合成群实测与回退见 [群成员管理复验](docs/reports/V2-12.md#goose-67-群成员管理)。
+
+## 私聊管理已有群（Goose 69）
+
+使用本轮新建的个人测试账号，在群成员阿澄的私聊里发“把小舟拉到项目讨论群吧”。收到“已将小舟加入群聊「项目讨论」。”后打开原群，点顶部群名或输入 @ 查看成员。试问“先别把小舟移出项目讨论群，他还在群里吗？”应保持成员不变。明确说“把小舟移出项目讨论群吧”后再看原群。
+
+一次写清一个现有群的完整名称和一位其他搭档的唯一名称。本人群、受托搭档已在群里、当前 `group.manage` 等授权和白名单有效时才提供管理动作。主模型判断是否执行。回执只在私聊显示，不转发私聊或自动另建群。整群移除仍需本人在群设置确认。结果不明先查成员和原始回执，勿重复发指令。
+
+用 `bash tests/pg.sh history67 go test -race -v -count=1 -run '^TestT1202$' ./...` 从 67 升级回归。新库使用迁移 1–69。详见 [私聊管理复验](docs/reports/V2-12.md#goose-69-私聊管理已有群)。
+
+## 群成员接续操作与群标识（Goose 72）
+
+当前使用迁移 1–72。个人群里各搭档管理成员的权限相同，无需另找管理员。按发言顺序处理，前一位选择 Pass，下一位仍可操作。某位搭档完成变更或提出确认后，本轮结束。每次明确一个对象。仍需本账号当前群管理授权、名单和成员版本有效。移除整个群聊保留本人手动确认。
+
+- 试发“谁把阿澄拉进来”，在加人回执后紧接着发“算了，给他踢出去”。主模型根据同群刚加入的搭档理解“他”。如果搭档明确问过是否移出，可以紧接着答“要的给他踢出去”。隔轮、跨群、引用消息或失效授权不会沿用这个对象。
+- 去实际发言的搭档私聊，问“你刚跟我说的上句话是什么”“是在哪个群中说的”“请给我刚才那个群的完整群 ID”。群名用于展示，稳定的房间 ID 用于识别，包括同名群。可见范围只限本账号授权内的对话。历史中出现群 ID 不授予操作权。
+- 用 `bash tests/pg.sh history69 go test -race -v -count=1 -run '^TestT1202$' ./...` 复验。见 [群聊复验记录](docs/reports/V2-12.md#goose-72-群成员接续操作与群标识)。
+
+2026-12-18 个人群聊预览已验收通过（UI_APPROVED）。本次补充了成员变更和让位的英文指令，按用户确认直接通过。群聊回归 17/17，含首次拉人和移出当前发言者时只发一条回执。修正后使用受控模型与隔离库，未重新实调。见 [人工验收记录](docs/reports/V2-12.md#个人群聊预览人工验收)。
+
+## 个人群聊开发分支
+
+2026-12-18，基于 `bc13c37`，使用 Goose 1–72。**个人群聊预览已通过人工验收（UI_APPROVED）。** 该分支按授权包含构建和运行所需的待验依赖，保留各项原验收状态。下方历史记录截至基线。
+
+- 私聊和个人群聊在同一会话列表。支持提及、消息接收状态、原消息表情和成员管理。主模型在单一 Go RunAgent 中判断意图，群名和稳定的群 ID 用于区分对话。
+- 预览中出现过首次拉人被拒、移人时两位搭档答复矛盾。已调整主模型的英文工具指令，受权时执行，无法执行自身移除时静默让位。服务端核对授权和成员版本后发布回执。用户确认修改后直接验收，修改后以受控模型回归，未再次付费实调。
+- T12.02 整卡及 T20.01 价格权益仍为 partial。T24.01、T24.02 仍为 blocked，首次体验六项交付未验。未验证真实多人渠道、设备画面、正式账单、核心短信或完整上下文。分支用于开发和复验，未部署。
+
+### 分支复验
+
+在独立导出的代码上使用 Go 1.27.5、`GOTOOLCHAIN=local`、`GOPROXY=off`、隔离 PostgreSQL 18.7 以及本机前端依赖。下列命令均退出 0。脚本自检不计入卡片结果。
+
+| 验证命令 | 结果 |
+| --- | --- |
+| `go build -mod=readonly ./...`、`go vet ./...`、`go test -count=1 ./internal/runtime ./internal/runtime/providers` | Windows 与 Linux 通过 |
+| `npm --prefix web run build` | 通过，lucide-react 的 use client 指令有打包警告 |
+| `bash tests/pg.sh go test -race -v -count=1 -run '^TestT1202$' ./...` | 17/17，含成员变更、消息回执、授权撤销和接续操作 |
+| `bash tests/pg.sh go test -v -count=1 -run '^TestT2001$/^pricing_entitlements$' ./...` | 23/23，含群额度、伪造、降级和撤权 |
+| `WEB_SESSION=groups WEB_REAL=0 bash tests/pg.sh go test -v -count=1 -run '^TestT1202$/^browser$' ./tests/live`，配合隔离测试会话运行 `npm --prefix web run test:e2e -- --grep '@T12.02'` | Chrome 1/1，含窄屏、提及、表情和群设置，服务端发布数量检查通过 |
+
+回退前停止新派发和计费，按原操作键核对未知结果及费用，保留历史迁移和回执。仅切回已验且不扩权的权益版本，禁止重复发送、执行或扣费。
+
+## V2-14 技能目录与未通过的依赖（Goose 74）
+
+2026-12-18 台北，停在 V2-14。[逐卡证据与回退](docs/reports/V2-14.md)。本批仅 T14.01 在本机开发域命中通过。T13.01 已有 Qwen 近 64K、动态前缀和真实缓存计量、OpenAI 五笔请求和开发结算。整小时恢复与供应商账单仍缺，T13.02、T13.03、T13.04、T18.02 阻塞。未启用长期资料、AutoDream、主动兴趣私聊或静默复现。普通交办的完成后回复、审批与原键查证保持原行为。前序个人群聊 UI_APPROVED 仍有效，无新 UI。
+
+仅在受权专库使用完整的 1–74。沿用上文 V2-04 的 WSL2 Go 1.27.5 和 PG18.7 路径、V2-09 的 Git 工作树变量。每行单独使用新库。核对实际 RUN、PASS、SKIP。脚本自检 TestT0601 不计卡通过。四项缺测试的命令会返回 0，报告单列。
+
+```bash
+export GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-mod=readonly
+unset HISUDA_LIVE HISUDA_OPENAI_TEST_KEY WEB_SESSION WEB_REAL PREDICTION_LIVE PREDICTION_CASE HISUDA_DEV_TOOLS HISUDA_WEB_ROOT HISUDA_FILE_VOLUME HISUDA_TEST_PUBLIC_READ HISUDA_TEST_LOCAL_CONNECT
+bash tests/pg.sh go test -v -count=1 -run '^TestT1302$' ./...
+bash tests/pg.sh go test -v -count=1 -run '^TestT1303$' ./...
+bash tests/pg.sh go test -v -count=1 -run '^TestT1401$' ./...
+bash tests/pg.sh go test -v -count=1 -run '^TestT1304$' ./...
+bash tests/pg.sh go test -v -count=1 -run '^TestT1802$' ./...
+bash tests/pg.sh history72 go test -race -v -count=1 -run '^TestT1401$' ./...
+bash tests/pg.sh history73 go test -race -v -count=1 -run '^TestT1401$' ./...
+bash tests/pg.sh go test -race -v -count=1 -run '^TestApprovalUnknownReplay$' ./...
+git diff --check
+```
+
+### T14.01 开发域合同
+
+使用当前客户 Cookie、同源请求和原服务端授权。POST 需要 JSON、版本 `version=1` 和唯一 `Idempotency-Key`。服务端从授权取得当前 Bot。读取需 `skills.read`，写需 `skills.manage`，导出同时检查两者。普通注册不发放这些授权。
+
+- GET `/api/skills` 返回当前可见短索引，`more` 表示截断。预算取 `skill_tokens`（默认 2048）、工作预算 `work_tokens` 的四分之一（缺省按 8192 计算）和 4096 中的最小值，按 JSON 字节保守计，最多 16 条。POST `/api/skills/discover` 带 `name` 可精确检索。先执行禁止名单 `skill_denied`，未指定版本时按 Bot、本人、受管公共包解析。同层冲突看 `ambiguous`，须指定 ID。项目未开放。
+- POST `/api/skills` 带 `scope`（bot 或 user）、`name`、`description`、`license`、`body` 创建停用的说明。POST `/api/skills/{id}/versions` 带 `expected_revision` 和后三项追加不可变版本。POST `/api/skills/{id}/actions` 带 `action`、`expected_revision`、`number`。可用 enable、disable、rollback、delete、export、load_skill、read_skill_resource。最后一项另传 `path`，例如内置 review-notes 的 `references/checklist.txt`。正文上限 3072 字节。导出只含本人获准的说明与元数据。
+- 工作侧沿既有单条私聊和精确输入授权，在原有工作权限上另需 `skills.read`、`information.read.skill`。受信授权将 `work_read.kind` 设为 `skill`，`target` 取已选版本的 `pin`，仅需资源时指定 `resource`。不得让模型或前端自行写授权。换版不改已绑定工作，停用、删除使旧 pin 失效。主模型不获得业务工具，子会话只读本次任务材料。
+- POST `/api/skills/validate` 的 `package` 是 base64 ZIP，校验后丢弃。只验简短的 SKILL.md 单行 name、description、license 和正文，许可限 MIT、Apache-2.0、CC0-1.0、private。资源限 references 或 assets 下的 .md、.txt，拒绝链接、脚本和额外属性。最多 16 个文件，单件 16 KiB，压缩前后各限 64 KiB，展开比不超过 32。未导入、挂载或执行用户包。
+
+回退先停新增事件、领取和付费派发。停用相关技能或撤销本次工作授权，保留原操作键、版本、删除代次、历史和账务。已过期审批不得消费，已发未知项只核原键，禁止重发、重做、重扣或回退数据库。只用已验且不扩权的版本。尚无可单独提交的前序完整基线。
+
+### V2-14 的 T13.01 本机补证
+
+用户明确选用本机已加载的 Qwen3.8 27B UD 时，按前述 WSL2 离线测试环境逐行分库运行。只通过回环端口 1234 接入 `qwen3.8-27b`，启用测试前核对已加载实例至少有 65536 上下文。关闭测试进程即退出，不切换产品模型。未设置变量时保留原有受控测试。不得同时开启 live 或把本轮线上许可用于后续复跑。
+
+```bash
+HISUDA_TEST_T1301_QWEN=loopback bash tests/pg.sh go test -v -count=1 -race -run '^TestT1301$' ./...
+HISUDA_TEST_T1301_QWEN=loopback bash tests/pg.sh go test -v -count=1 -race -run '^TestT1301Local$' ./...
+HISUDA_TEST_T1301_QWEN=archives bash tests/pg.sh go test -race -timeout=32m -v -count=1 -run '^TestWindowReentry$' ./tests/live
+HISUDA_TEST_T1301_QWEN=loopback bash tests/pg.sh go test -race -timeout=32m -v -count=1 -run '^TestWindowReentry$' ./tests/live
+```
+
+第一项检查私聊授权、归档及模拟计费。第二项检查模型接口近 64K、动态块和前缀。第三项仅归档调用 Qwen。第四项把前台 200 条闲聊和一次更正也交给 Qwen，逐条核来源后才批准。用 `correction` 模式可单独定位更正与压缩。后三种重入模式均固定计划、算术提案和最终交付回执，核查 202 条原始输入、重启、审批和一次实际算术执行。专库本机模型回执统一带 `fixture-qwen-`，开发计价不能替代供应商账单。详见[本机与线上补证](docs/reports/V2-14.md#追加核证--t1301-本机-qwen-与-openai)。
+
+## V2-15 模型、登录与多人隔离
+
+### V2-15 补做隔离复验
+
+2026-12-18，当前 Goose 77。T08.03 的首轮受限实测记录保留，本次不重做。以下三项**开发与隔离测试通过，待前置补齐后正式放行**。详细证据见 [补做记录](docs/reports/V2-15.md#v2-15-补做记录)。
+
+在包含本批在途成果的工作树根目录使用上文 WSL2 的本机 Go 1.27.5 和 PostgreSQL 18.7 环境。每条命令建立独立测试库。只用合成数据、回环 HTTP 和模拟身份断言。复验不需要外部凭据。
+
+```bash
+export GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-mod=readonly
+unset HISUDA_LIVE HISUDA_OPENAI_TEST_KEY HISUDA_DEV_TOOLS HISUDA_TEST_T1301_QWEN WEB_SESSION WEB_REAL
+bash tests/pg.sh go test -v -count=1 -run '^TestT2204$/^model_protocols$' ./...
+bash tests/pg.sh go test -v -count=1 -run '^TestT2204$/^additional_identity_channels$' ./...
+bash tests/pg.sh go test -v -count=1 -run '^TestT1204$' ./...
+bash tests/pg.sh go test -race -count=1 -v -run '^Test(T2204|T1204)$' ./...
+bash tests/pg.sh history74 true
+git diff --check
+```
+
+- `providers.NewIsolatedProtocols` 只接受明确的回环地址和逐用途配置，沿用 ModelInterface 与原派发许可。Skydive 专用观测和额度不供普通请求使用，外部高级入口仍拒绝。
+- `Database.TestChannels`、`Database.TestSharedRooms` 不接受 TOML 配置。隔离测试通过 `/api/auth/links/start`、`/api/auth/links/finish` 和 `/api/shared-rooms` 验证。原密码登录及已有撤权保留。共享房间只接收本次受权文本，成员变化后旧回复不得发布。原房主在 `GET /api/account/room-history/{room}?after=0` 分页读取切换前原文，单页至多 100 条。
+- 尚缺 T13.01 长时实证、真实核心短信与第三方渠道、T12.02 整卡及外部验收。先停新派发，保留待核请求与预留，关闭未验入口。不得通过旧账号、其他模型或私人 Main 补发。此次无 UI 改动。
+
+### V2-15 首轮记录（补做前，以下实调授权已结束）
+
+2026-12-18，Goose 74。见 [本批报告](docs/reports/V2-15.md)。本轮仅 T08.03 的受限开发域通过。新增 `hisuda chat --config deploy/dev.toml --sdk --stream`。该入口发送真实请求，需要有效的开发库、独立授权及受限凭据。去掉 `--stream` 使用同步文本。未加 `--sdk` 的原命令与 `serve` 保留既有传输。新开关不能用于无数据库模式，不能带入开发用乘法工具，不会因失败切换供应商。仅验证一个开发价卡型号。主、副、巡检档案分别配置，未指定的角色不可借用其他档案。
+
+本机已准备 Go 1.27.5、PG 18.7 与官方 openai-go/v3 v3.111.0 模块缓存。沿上文 WSL2 的 PATH、LD_LIBRARY_PATH 与 Git 环境，在工作树根目录执行。每条使用独立临时专库，下列命令均不调用付费模型。
+
+```bash
+export GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-mod=readonly
+unset HISUDA_LIVE HISUDA_OPENAI_TEST_KEY HISUDA_DEV_TOOLS HISUDA_TEST_T1301_QWEN WEB_SESSION WEB_REAL
+go mod verify
+bash tests/pg.sh go test -v -count=1 -run '^TestT0803$' ./...
+bash tests/pg.sh go test -race -v -count=1 -run '^TestSDKSession$' ./internal/runtime/providers
+bash tests/pg.sh go test -race -v -count=1 -run '^TestSDKRoles$' ./tests/live
+bash tests/pg.sh go test -race -v -count=1 -run '^TestTaskActionReceipt$' ./tests/live
+```
+
+第一项专项验证 SDK 合同和预留后撤掉凭据的拒绝路径。第二项用受控 HTTP 回执核对三轮最终请求，第三项验证获准私聊、工作者会话和分账，第四项覆盖同时改稿与委派。真实调用仅在本批授权下执行过一次，费用与请求号见报告。复测须重新取得明确额度。不要把受控回执、指定命令无匹配或未配置的渠道计为通过。
+
+切换传输前先停止新派发，保留在途操作、账本和回执。未知状态仅用原请求号核账，禁止改用另一条路径重发。T22.04 两门及 T12.04 继续关闭，保持个人群边界。
+
+## V2-16 远端工具与第三方应用隔离复验
+
+2026-12-18，Goose 87。见 [V2-16 报告](docs/reports/V2-16.md)。T14.02 两个真实受控 MCP 协议节点已验。T14.03、T14.04、T22.03 开发与隔离测试通过，待前置补齐后正式放行。仅测试档案允许本轮隔离回环，未配置时关闭。没有真实账户或发信、邀请、发消息、提交授权。前序文件 UI 待验状态不变。
+
+本机 Go 1.27.5，预备已核校验和的模块缓存、PG 18.7 与仓库原有隔离测试环境。在 WSL 工作树根目录逐条运行。使用独立回环网络，无需提供外部密钥。确认目标名称实际 PASS，出现 SKIP、零匹配或包装脚本非零均不能算通过。
+
+```bash
+export GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-mod=readonly
+go mod verify
+bash tests/pg.sh go test -v -count=1 -run '^TestT1402$' ./...
+bash tests/pg.sh go test -v -count=1 -run '^TestT1403$' ./...
+bash tests/pg.sh go test -v -count=1 -run '^TestT1404$' ./...
+bash tests/pg.sh go test -v -count=1 -run '^TestT2203$' ./...
+bash tests/pg.sh go test -race -v -count=1 -run '^Test(T1402|T1403|T1404|T2203)$' ./...
+bash tests/pg.sh history77
+git diff --check
+```
+
+主模型直接派活，只有工作侧使用获准业务工具。授权、交互、审稿和核查沿 `/api/apps/connections`。按连接查 `/api/apps/{id}/tools` 或探测 `/api/apps/{id}/test` 只重新发现。回退先置 `RemoteConfig.Stopped`，保持服务与原档案用于撤权、取消、状态和原键核查。不得重放未决写入。未开放生产、付费工具或 Box stdio。
+
+## V2-17 技能资源脚本与快照
+
+2026-12-18，Goose 95。四卡隔离执行记录、R17、回退与未验范围见 [V2-17 报告](docs/reports/V2-17.md)。沿用单 Go RunAgent。用户包和脚本开发与隔离测试通过，待前置补齐后正式放行。没有新增 UI 签收或外部授权。
+
+- 用原上传流程提交 `application/vnd.hisuda.skill+zip`，扫描后向 `POST /api/skills/import` 提交 `version=1`、`scope`、`version_id` 和 `sha256`。更新补 `skill_id` 与 `expected_revision`。新版本需单独启用。引用按文档、版本和数据代次固定。原 `read_skill_resource` 仅开放文本相对路径，`export` 返回原 ZIP 的 Base64。`/validate` 仍为临时纯文本检查。
+- `/api/boxes` 沿用已有 Bot、逻辑 Box、代次及幂等键。仅限开发专库授权的工作档案。`skill_trial` 与 `skill_run` 指定 `path` 为批准的 pin、`sha256` 为技能内容哈希，用户包还需 `version_id`。限定标准库 Python 3、`scripts/run.py` 和本轮授权。`stdio` 使用固定只读示例，`input` 为 1–32 个小写英文字母。隔离取消测试另给 `cancel_after_ms=600`。
+- `hold` 绑定正在等待的 `task_id`。`pause`、`resume` 按实态确认。`snapshot` 产生 fs-only 引用，`clone`、`fork`、`restore` 以回执 `version_id` 和 `sha256` 指定检查点。个人域每次派生一个离线分支。`restart` 停写刷盘后冷替换，`force_restart` 不等写者完成，可能丢失未落盘内容。`reset` 清空实例，保留共享存储。没有跨节点恢复、完整内存副本或多实例并行授权。
+
+按 [本机 WSL2 专用测试节点](#本机-wsl2-专用测试节点) 启动全新会话，确认单节点零库存和 `hisuda-headless-4141e08 READY`。仅在 `main` 仓库根目录执行。脚本对 PG 端口、HTTPS 服务和测试节点独占，逐条新建专库。每次核对目标 RUN/PASS、没有 SKIP 且脚本执行到末尾。原脚本的 `live` 模式不适用。
+
+```bash
+set -euo pipefail
+export PATH="$HOME/.local/share/hisuda/v2-01/go/bin:$HOME/b16/pg/usr/lib/postgresql/18/bin:$PATH"
+export LD_LIBRARY_PATH="$HOME/b16/pg/usr/lib/x86_64-linux-gnu" GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-mod=readonly WEB_REAL=0
+unset HISUDA_LIVE HISUDA_OPENAI_TEST_KEY PREDICTION_LIVE PREDICTION_CASE WEB_SESSION HISUDA_DEV_TOOLS HISUDA_WEB_ROOT HISUDA_FILE_VOLUME
+unset GIT_DIR GIT_WORK_TREE
+test "$(git branch --show-current)" = main
+test "$(go env GOVERSION)" = go1.27.5
+source <(bash tests/hs210-session.sh env)
+bash tests/pg.sh go test -v -count=1 -run '^TestT1502$/^skill_resources$' ./...
+bash tests/pg.sh go test -v -count=1 -run '^TestT1605$/^skill_scripts$' ./...
+bash tests/pg.sh go test -v -count=1 -run '^TestT1605$/^stdio$' ./...
+bash tests/pg.sh go test -v -count=1 -run '^TestT1603$' ./...
+git diff --check
+bash tests/pg.sh history87
+```
+
+结束前对照专库回执和节点库存。零实例不等于零快照。仅回收本轮无引用的隔离样本，保留恢复证据。按上文执行 `hs210-session.sh stop`。遇到中断先切 `HISUDA_BOX_MODE=drain` 关闭新派发，包括挂载、恢复和重建。先核实原 Effect 与 provider，再回收，不重试未知操作。管理面 resume 曾报 500 而实际已经恢复，不能据此重发。不要覆盖共享文件、清空 Host 日志、降库或沿用旧授权。
+
+## V2-18 云桌面与示范隔离复验
+
+停在 V2-18。沿用 V2-17 的工作树、指定私有 PG 18、Go 1.27.5、隔离 hs210 节点和一次性身份。先核对模板、1/1 容量和无在途实例。只由本轮专用启动会话提供操作凭据，不复制旧授权。不要把真实网站、密码、个人文件或付费模型接入靶场。
+
+在工作树根目录用 Windows PowerShell 运行 `npm --prefix web run build`。Web 依赖沿用锁文件，新增 noVNC。Chrome 自动复验使用本机 Chrome、Node 和项目 Playwright，只向专库刚创建的临时身份开放。预览放在仓库外的 `%LOCALAPPDATA%\HiSuda\V2-18`，需用户签收。
+
+在 README 前序配置的 Ubuntu 24.04 WSL 环境使用本机工具。需要 KVM、JWM、TigerVNC、xkbcomp、DejaVu、X11 开发库、gcc 和受控 ffmpeg。组装脚本在用户私有 `~/hs218` 下载并解包所需 Ubuntu 包，校验测试编码器的 SHA-256，不安装系统服务。实验模板仅限个人离线桌面，禁止分发或用于非受控媒体。两种测试模型由本机免密回环服务 127.0.0.1:1234 提供，工作模型 qwen4-35b-a3b 使用 chat/completions，Skydive 的 qwen3.8-27b 单独使用 responses。服务不可用时测试应失败，不借主模型通道。
+
+```bash
+export GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-mod=readonly WEB_REAL=0
+unset HISUDA_LIVE HISUDA_OPENAI_TEST_KEY PREDICTION_LIVE WEB_SESSION
+test "$(go env GOVERSION)" = go1.27.5
+source <(bash tests/hs210-session.sh env)
+bash tests/desktop.sh
+export HISUDA_TEST_DESKTOP="$HOME/hs218/desktop.tgz"
+HISUDA_T1701_WEB=chrome bash tests/pg.sh go test -v -count=1 -run '^TestT1701$' ./...
+bash tests/pg.sh go test -v -count=1 -run '^TestT1702$' ./...
+bash tests/pg.sh go test -v -count=1 -run '^TestT1705$' ./...
+bash tests/pg.sh go test -v -count=1 -run '^TestT1707$' ./...
+# 独立新样本，不要对效果未知的原任务再次执行
+HISUDA_T1707_BENCH=x11 bash tests/pg.sh go test -v -count=1 -run '^TestT1707$' ./...
+HISUDA_T1707_TARGET=x11 bash tests/pg.sh go test -v -count=1 -run '^TestT1707$' ./...
+npm --prefix web run build
+git diff --check
+```
+
+最后两条在 Windows 工作树根目录执行。动态目标每个独立专库一轮，先预热一轮再五轮，按 Guest 单调时钟计时。原始数据、失败记录、依赖门、待验设备和关闭顺序见 [V2-18](docs/reports/V2-18.md)。只在清点到本轮实例、保留及未知效果均已处理后，按原流程停止本次 hs210 会话。禁止在共享实例或现网运行脚本。
+
+### V2-18 私聊操作云电脑
+
+1. 在获授权的私聊发送“打开 Chrome，点击搜索框并输入 hello”。主模型判断意图后直接派发，任务卡显示连接、查看、键鼠动作和核对结果。无需预先开机、手填任务号或打开 Skydive。
+2. 在搭档详情查看「搭档的电脑」状态及缩略图。点击进入 noVNC 大窗，右上角可全屏。默认「仅观看」。点击「取得控制权」会中断机器人，切回「仅观看」归还。归还后旧动作不会重放。右上角可立即停止。中断后请先核对页面和任务回执。
+3. 更多选项中可进入登录保护，人工控制时可录制示范。保护期间不取模型帧、不录制。不要使用真实密码或个人资料。Skydive 仅在独立授权任务和价卡均可用时手动开启，普通任务不消耗该会话。云电脑保持断网，输入 hello 后不提交搜索。
+4. 本地测试默认不外调。正式通道关闭。工作视觉路由只识别环境指定的 `HISUDA_COMPUTER_MODEL=hy4-flash` 和独立注入的 `HISUDA_HUNYUAN_WORK_KEY`。主模型沿用仓库既有私聊配置。工作身份需要 `app.computer_grant` 中列出的独立授权、与工作凭据一致的 `computer_account` 指纹、个人云电脑权益及可用工作预算。已休眠实例还需具备生命周期权限。无权或工作接口缺失时不得改用 Skydive。混元主模型手测适配、通道和测试身份均未作为默认配置保留。
+
+普通工作限定本次原始私聊、账户唯一设备、当前控制代次和最新帧，至多 15 次推理，最后一轮留给核对回报。每次获取新画面后再决定一步。旧帧只会被拒绝。输入效果未知时保留 pending，核对原请求前不重复派发。
+
+沿用上节环境与专库。构建机还需 localedef、zh_CN 和 zh_TW 语言源、xterm 的 terminfo。脚本按固定 SHA-256 校验 Google Chrome Stable 159.0.8154.112 的官方 amd64 deb，在构建机解包。可提前缓存到 ~/hs218/chrome/google-chrome-stable_159.0.8154.112-1_amd64.deb。需 GTK 3、libX11-xcb、NSS、GLib 的已编译 schema 及 ldd 所需库。XTerm、Xfe、图标、语言包和中文字体来自 Ubuntu 包。Guest 以非特权用户和全新配置运行 Chrome，依赖用户命名空间，不关闭浏览器沙箱。旧 Host 的 72 MiB 限制不适用新版包。先重新构建，测试使用本批 Host 与同版本包。可设置 HISUDA_DESKTOP_OUT 另存，并把 HISUDA_TEST_DESKTOP 指向该文件。外层 Windows Chrome 通过 noVNC 访问 Guest。内层 Linux Chrome 可使用桌面显示的快捷键，测试检查真实 X11 的新标签页。普通云电脑界面随浏览器首选语言，自动启动的 Guest 使用账户 locale，支持简中、繁中和英文。断网时仅使用本地页面。
+
+```bash
+go test -v -count=1 -run '^TestComputer' ./internal/runtime
+bash tests/pg.sh go test -v -count=1 -run '^TestComputerChild$' ./tests/live
+bash tests/pg.sh go test -v -count=1 -run '^TestComputerTakeover$' ./tests/live
+bash tests/pg.sh go test -v -count=1 -run '^TestComputerViewer$' ./tests/live
+bash tests/pg.sh go test -v -count=1 -run '^TestDesktopApps$' ./...
+HISUDA_TEST_DESKTOP_LANG=zh-TW bash tests/pg.sh go test -v -count=1 -run '^TestDesktopApps$' ./...
+HISUDA_TEST_DESKTOP_LANG=en bash tests/pg.sh go test -v -count=1 -run '^TestDesktopApps$' ./...
+bash tests/pg.sh go test -v -count=1 -run '^TestDesktopLinkedTask$' ./...
+```
+
+同一时刻只跑一个专库。四卡回归与新增检查结束后，按上节流程核对库存并停止节点。这些自动测试使用模拟的私聊与工作模型，无需腾讯凭据。TestComputerViewer 会在第一帧阻塞，验证接管中断。腾讯真实成功和失败样本见 [报告](docs/reports/V2-18.md) 及 [时序](docs/reports/V2-18-computer.jsonl)。旧临时授权不得复用。
+
+### V2-18 Skydive 关键帧加速
+
+先开授权的个人云电脑。在右上角更多菜单选择速度，确认只限当前离线桌面并开启加速，回到私聊发下一条桌面任务。授权等候 2 分钟，只绑定这条私聊、当前设备、代次、用户会话和授权版本。等候时不取模型帧。主模型仍需选择电脑任务，普通私聊不自动升级。执行时角标显示当前状态，菜单查看额度。连续视频与双向音频未开通。立即停止或取得控制权都会使原输入失效。见到预算不足或待核，请先核实当前结果。高风险批次整批拦截，只能拒绝或转人工，归还控制权不会续点。
+
+一次最多 8 个独立低风险操作。可自动核验范围限受控 Linux Chrome 本地静态页面的原生控件。普通桌面工具仍走 `work`。开启批处理须专库权限、独立的 `desktop.sky`、价卡、白名单、`HISUDA_SKYDIVE=tencent:sky` 及单独的 `HISUDA_HUNYUAN_SKYDIVE_KEY` 引用。快速档另需 `HISUDA_SKYDIVE_FAST=isolated`，仅供隔离验证。不得在默认启动配置中打开。下列测试自行装配专库和模拟模型，使用真实 Guest 输入，无需外部凭据。旧 `local:sky` 仅用于独立观察回归。真实本地无思考试跑另见[报告](docs/reports/V2-18.md#关键帧批处理与本地模型)。
+
+沿用前面的专库和 hs210 会话，逐条运行。测试包仅将新标签页指向独立 HTML。中断包另起一个只读观察进程，在实际勾选达到三项时发急停。两者均不得当普通桌面包发布。
+
+```bash
+export GOTOOLCHAIN=local GOPROXY=off
+HISUDA_DESKTOP_OUT="$HOME/hs218/list.tgz" HISUDA_TEST_CHECKLIST=1 bash tests/desktop.sh
+HISUDA_DESKTOP_OUT="$HOME/hs218/stop.tgz" HISUDA_TEST_CHECKLIST=1 HISUDA_TEST_STOP=3 bash tests/desktop.sh
+run_skydive_check() {
+  HISUDA_TEST_CHECKLIST=1 HISUDA_TEST_DESKTOP="$HOME/hs218/$1.tgz" bash tests/pg.sh go test -race -v -count=1 -run '^TestSkyBatch$' ./tests/live
+}
+HISUDA_TEST_IDLE=1 HISUDA_TEST_SKY_UI=1 run_skydive_check list
+HISUDA_TEST_STOP=3 run_skydive_check stop
+HISUDA_TEST_TAKE=1 run_skydive_check list
+HISUDA_TEST_REVIEW=1 run_skydive_check list
+HISUDA_TEST_SEGMENTS=2 run_skydive_check list
+go test -race -count=1 ./internal/desktop ./internal/host ./internal/server ./internal/runtime/...
+go vet ./...
+```
+
+测试用 `PROOF` 对照独立画面和 PG 结算。检查回执中每个按下、释放和核实时间，未发尾部时间必须为零。观察和执行重叠期间只投递最新变化帧。模型往返、首击至末击核实和会话总耗时分别统计。

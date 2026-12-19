@@ -1,0 +1,9 @@
+# 仅回环的受控开发节点。身份材料由进程外单独提供。
+listen = "127.0.0.1:0"
+cube_gateway = "127.0.0.1:3000"
+cube_commit = "2e20c5e33cfc72febb80987eec03efe5af328c34"
+tenant = "da412573-6155-44c8-93e3-43bfe4a60422"
+resource = "419dc701-a215-42af-9109-af404f921338"
+policy_epoch = 1
+generation = 1
+dispatch_generation = 1

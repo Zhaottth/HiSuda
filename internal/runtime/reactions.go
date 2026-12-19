@@ -113,15 +113,15 @@ func (m *dmManifest) addReactionOption(tool *ToolSpec) {
 	raw, _ := json.Marshal(schema)
 	tool.InputSchema = string(raw)
 	tool.SchemaDigest = digest(tool.InputSchema)
-	if m.Source.Group && !m.Decision {
+	if m.Decision {
+		// TaskAction 的表情规则只装配一次，给同时改稿和委派的目录保留空间。
+		tool.Description += " Sincere praise or thanks may merit 👍. Reactions require empty reply, task_description and actions. Use null for sarcasm, quotes, questions or tasks."
+	} else if m.Source.Group {
 		tool.Description += " React only to current input with empty body, no actions. Consider 👍 for praise, else null."
-	} else if !m.Source.Group && !m.Decision && len(choices) > 0 {
+	} else if len(choices) > 0 {
 		tool.Description += " Reaction alone requires empty body. Sincere praise may merit 👍."
 	} else {
 		tool.Description += " For a reaction alone, leave text empty and take no other action. A sincere compliment or thanks may merit just 👍. For sarcasm, quotes, questions or tasks, respond normally with reaction null."
-	}
-	if m.Decision {
-		tool.Description += " For a reaction, leave reply and task_description empty and actions []."
 	}
 }
 

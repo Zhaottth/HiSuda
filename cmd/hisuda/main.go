@@ -18,7 +18,7 @@ import (
 	"github.com/Zhaottth/HiSuda/migrations"
 )
 
-const usage = "Usage: hisuda --help | --version | reconcile --config PATH --request ID | serve --config PATH [--check-host] | host --config PATH | cancel --config PATH (--root ID | --run ID) | migrate --config PATH | chat --config PATH [--stream] [--session | --input-id=ID | --resume]"
+const usage = "Usage: hisuda --help | --version | reconcile --config PATH --request ID | serve --config PATH [--check-host] | host --config PATH | cancel --config PATH (--root ID | --run ID) | migrate --config PATH | chat --config PATH [--sdk] [--stream] [--session | --input-id=ID | --resume]"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -115,10 +115,12 @@ func run(args []string, out, errOut io.Writer) int {
 		return 0
 	}
 	if len(args) >= 3 && args[0] == "chat" && args[1] == "--config" {
-		var stream, session, resume bool
+		var stream, session, resume, sdk bool
 		var key string
 		for _, flag := range args[3:] {
 			switch {
+			case flag == "--sdk" && !sdk:
+				sdk = true
 			case flag == "--stream" && !stream:
 				stream = true
 			case flag == "--resume" && !resume && !session && key == "":
@@ -137,11 +139,15 @@ func run(args []string, out, errOut io.Writer) int {
 			fmt.Fprintln(errOut, err)
 			return 2
 		}
-		if (resume || key != "") && cfg.Database == nil {
+		if (sdk || resume || key != "") && cfg.Database == nil {
 			fmt.Fprintln(errOut, "database_config_required")
 			return 2
 		}
-		return runtime.ChatSession(context.Background(), os.Stdin, out, errOut, providers.OpenAI{}, stream, session, cfg.Database, key, resume)
+		var model runtime.ModelInterface = providers.OpenAI{}
+		if sdk {
+			model = providers.OpenAISDK{Chat: providers.DevSDKProfile()}
+		}
+		return runtime.ChatSession(context.Background(), os.Stdin, out, errOut, model, stream, session, cfg.Database, key, resume)
 	}
 	if len(args) == 1 {
 		switch args[0] {

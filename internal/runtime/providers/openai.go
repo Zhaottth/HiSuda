@@ -103,17 +103,24 @@ func send(ctx context.Context, s runtime.ModelSpec, payload []byte, stream bool,
 	req.Header.Set("X-Client-Request-Id", s.RequestID)
 	// One fresh HTTP/1 connection. No redirect, connection reuse or replay.
 	req.GetBody = nil
+	resp, err := singleTransport().RoundTrip(req)
+	if err != nil {
+		return nil, transportError(ctx, err)
+	}
+	return responseBody(resp, stream, r)
+}
+
+func singleTransport() *http.Transport {
 	var protocols http.Protocols
 	protocols.SetHTTP1(true)
-	transport := &http.Transport{
+	return &http.Transport{
 		Protocols: &protocols, DisableKeepAlives: true, Proxy: http.ProxyFromEnvironment,
 		DialContext:         (&net.Dialer{Timeout: 8 * time.Second}).DialContext,
 		TLSHandshakeTimeout: 8 * time.Second, MaxResponseHeaderBytes: 64 << 10,
 	}
-	resp, err := transport.RoundTrip(req)
-	if err != nil {
-		return nil, transportError(ctx, err)
-	}
+}
+
+func responseBody(resp *http.Response, stream bool, r *runtime.ModelReply) (io.ReadCloser, error) {
 	r.ProviderRequestID = resp.Header.Get("X-Request-Id")
 	if resp.StatusCode == http.StatusOK {
 		if stream && !strings.EqualFold(strings.TrimSpace(strings.SplitN(resp.Header.Get("Content-Type"), ";", 2)[0]), "text/event-stream") {
@@ -213,7 +220,11 @@ func decodeReply(ctx context.Context, body io.Reader, r *runtime.ModelReply) err
 		ID, Model string
 		Choices   []struct {
 			Finish  string `json:"finish_reason"`
-			Message struct{ Content, Refusal string }
+			Message struct {
+				Role, Content, Refusal string
+				Tools                  []json.RawMessage `json:"tool_calls"`
+				Function               *json.RawMessage  `json:"function_call"`
+			}
 		}
 		Usage *tokenCounts
 	}
@@ -231,6 +242,12 @@ func decodeReply(ctx context.Context, body io.Reader, r *runtime.ModelReply) err
 	r.Model = reply.Model
 	c := reply.Choices[0]
 	r.FinishReason = c.Finish
+	if c.Message.Role != "" && c.Message.Role != "assistant" {
+		return modelError("invalid_role")
+	}
+	if len(c.Message.Tools) != 0 || c.Message.Function != nil {
+		return modelError("tools_disabled")
+	}
 	if c.Message.Refusal != "" || c.Finish == "content_filter" {
 		return modelError("refused")
 	}
@@ -278,6 +295,10 @@ type chatChunk struct {
 // This profile requests exactly one text choice. Reject other indices and tool
 // fragments. A synchronous sink applies backpressure without a reader goroutine.
 func decodeStream(ctx context.Context, body io.Reader, end *runtime.ModelEnd, emit func(runtime.ModelDelta) error) error {
+	return decodeChatStream(ctx, body, end, emit, nil)
+}
+
+func decodeChatStream(ctx context.Context, body io.Reader, end *runtime.ModelEnd, emit func(runtime.ModelDelta) error, observe func(string, chatChunk) error) error {
 	input := &arrivalReader{Reader: io.LimitReader(body, 1<<20)}
 	scan := bufio.NewScanner(input)
 	scan.Buffer(make([]byte, 64<<10), 64<<10)
@@ -338,6 +359,11 @@ func decodeStream(ctx context.Context, body io.Reader, end *runtime.ModelEnd, em
 		}
 		if c.ID != end.CompletionID || c.Model != end.Model {
 			return modelError("item_mismatch")
+		}
+		if observe != nil {
+			if err := observe(event, c); err != nil {
+				return err
+			}
 		}
 		if c.Usage != nil {
 			end.Usage = c.Usage.usage()

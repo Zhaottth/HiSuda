@@ -1,0 +1,83 @@
+{"trial": "real1", "event": "sent once"}
+{"trial": "real1", "event": "17:14:02 dispatch tencent:dm 1 hy4-flash"}
+{"trial": "real1", "event": "17:14:05 200 tencent:dm input=805 output=63 ms=2611 tools=1 stop=false"}
+{"trial": "real1", "event": "17:14:05 main computer=true"}
+{"trial": "real1", "event": "17:14:20 work start 1"}
+{"trial": "real1", "event": "watching"}
+{"trial": "real1", "event": "17:14:22 work 200 2715 ms in=3417 out=69 tool_calls computer_click xy=125,1040 match=true hello=false finalHello=false"}
+{"trial": "real1", "event": "17:14:23 work start 2"}
+{"trial": "real1", "event": "17:14:27 work 200 3897 ms in=3446 out=109 tool_calls computer_click xy=125,1040 match=true hello=false finalHello=false"}
+{"trial": "real1", "event": "17:14:27 work start 3"}
+{"trial": "real1", "event": "17:14:31 work 200 3767 ms in=3420 out=93 tool_calls computer_click xy=125,1040 match=true hello=false finalHello=false"}
+{"trial": "real1", "event": "17:14:31 work start 4"}
+{"trial": "real1", "event": "17:14:34 work 200 2987 ms in=3460 out=117 tool_calls computer_click xy=150,1040 match=true hello=false finalHello=false"}
+{"trial": "real1", "event": "17:14:35 work start 5"}
+{"trial": "real1", "event": "17:14:37 work 200 2694 ms in=3434 out=84 tool_calls computer_click xy=125,1040 match=true hello=false finalHello=false"}
+{"trial": "real1", "event": "17:14:37 work start 6"}
+{"trial": "real1", "event": "17:14:41 work 200 3941 ms in=3463 out=178 tool_calls computer_click xy=125,1040 match=true hello=false finalHello=false"}
+{"trial": "real1", "event": "failed observe TimeoutError"}
+{"trial": "real1", "event": "17:15:57 effects model/succeeded,SendMessage/succeeded,box/succeeded,model/succeeded,model/succeeded,box/succeeded,model/succeeded,model/succeeded,model/succeeded,model/succeeded,model/prepared"}
+{"trial": "real1", "event": "17:15:57 tasks child/waiting/[],work/running/[\"view\", \"click\", \"view\", \"stale\", \"view\", \"click\", \"view\", \"click\", \"view\", \"stale\", \"view\", \"click\", \"view\"]"}
+{"trial": "real1", "event": "17:15:57 dm 1/1"}
+{"trial": "real1", "event": "17:15:57 steps click/confirmed/1/1,click/stale/1/2,click/confirmed/1/3,click/confirmed/1/4,click/stale/1/5,click/confirmed/1/6"}
+{"trial": "real1", "event": "17:15:57 device watch/1/6"}
+{"trial": "real1", "event": "17:15:57 holds settled/8960,settled/30096,settled/31928,settled/31080,settled/32360,settled/30832,settled/34824"}
+{"trial": "real1", "event": "17:15:57 sky 0"}
+{"trial": "real2", "event": "sent once"}
+{"trial": "real2", "event": "17:18:15 dispatch tencent:dm 1 hy4-flash"}
+{"trial": "real2", "event": "17:18:17 200 tencent:dm input=803 output=65 ms=2590 tools=1 stop=false"}
+{"trial": "real2", "event": "17:18:17 main computer=true"}
+{"trial": "real2", "event": "17:18:33 work start 1"}
+{"trial": "real2", "event": "watching"}
+{"trial": "real2", "event": "17:18:37 work 200 3307 ms in=3477 out=56 tool_calls computer_key xy=0,0 match=true hello=false finalHello=false"}
+{"trial": "real2", "event": "17:18:38 work start 2"}
+{"trial": "real2", "event": "17:18:41 work 200 3301 ms in=3470 out=60 tool_calls computer_wait xy=0,0 match=true hello=false finalHello=false"}
+{"trial": "real2", "event": "17:18:43 work start 3"}
+{"trial": "real2", "event": "17:18:47 work 200 3903 ms in=3462 out=152 tool_calls computer_click xy=890,423 match=true hello=false finalHello=false"}
+{"trial": "real2", "event": "17:18:47 work start 4"}
+{"trial": "real2", "event": "17:18:51 work 200 4130 ms in=3467 out=121 tool_calls computer_click xy=890,423 match=true hello=false finalHello=false"}
+{"trial": "real2", "event": "17:18:52 work start 5"}
+{"trial": "real2", "event": "17:18:57 work 200 4433 ms in=3464 out=224 tool_calls computer_type xy=0,0 match=true hello=true finalHello=false"}
+{"trial": "real2", "event": "17:18:57 work start 6"}
+{"trial": "real2", "event": "17:19:04 work 200 3907 ms in=3465 out=93 stop  finalHello=true"}
+{"trial": "real2", "event": "Skydive posts 0"}
+{"trial": "real2", "event": "17:19:07 effects model/succeeded,SendMessage/succeeded,box/succeeded,model/succeeded,model/succeeded,box/succeeded,model/succeeded,model/succeeded,model/succeeded,model/succeeded,SendMessage/succeeded"}
+{"trial": "real2", "event": "17:19:07 tasks child/succeeded/[],work/succeeded/[\"view\", \"key\", \"view\", \"wait\", \"view\", \"stale\", \"view\", \"click\", \"view\", \"type\", \"view\"]"}
+{"trial": "real2", "event": "17:19:07 dm 2/1"}
+{"trial": "real2", "event": "17:19:07 steps key/confirmed/1/1,wait/confirmed/1/1,click/stale/1/2,click/confirmed/1/3,type/confirmed/1/4"}
+{"trial": "real2", "event": "17:19:07 device watch/1/4"}
+{"trial": "real2", "event": "17:19:07 holds settled/9024,settled/30056,settled/30160,settled/33776,settled/32576,settled/36672,settled/31440"}
+{"trial": "real2", "event": "17:19:07 sky 0"}
+{"trial": "interrupt1", "event": "sent once"}
+{"trial": "interrupt1", "event": "17:19:58 dispatch tencent:dm 1 hy4-flash"}
+{"trial": "interrupt1", "event": "17:20:01 200 tencent:dm input=808 output=65 ms=3067 tools=1 stop=false"}
+{"trial": "interrupt1", "event": "17:20:01 main computer=true"}
+{"trial": "interrupt1", "event": "17:20:20 work start 1"}
+{"trial": "interrupt1", "event": "watching"}
+{"trial": "interrupt1", "event": "17:20:23 work 200 3032 ms in=3462 out=54 tool_calls computer_key xy=0,0 match=true hello=false finalHello=false"}
+{"trial": "interrupt1", "event": "take ms 109"}
+{"trial": "interrupt1", "event": "Skydive posts 0"}
+{"trial": "interrupt1", "event": "17:20:32 effects model/succeeded,SendMessage/succeeded,box/succeeded,model/succeeded,box/succeeded"}
+{"trial": "interrupt1", "event": "17:20:32 tasks child/failed/[],work/failed/[\"view\", \"key\"]"}
+{"trial": "interrupt1", "event": "17:20:32 dm 1/1"}
+{"trial": "interrupt1", "event": "17:20:32 steps key/confirmed/1/1"}
+{"trial": "interrupt1", "event": "17:20:32 device watch/3/0"}
+{"trial": "interrupt1", "event": "17:20:32 holds settled/9064,settled/29856"}
+{"trial": "interrupt1", "event": "17:20:32 transfer take/2/45,return/3/44"}
+{"trial": "interrupt1", "event": "17:20:32 sky 0"}
+{"trial": "real1", "main_input": 805, "main_output": 63, "work_input": 20640, "work_output": 650, "test_micro_units": 200080, "actual_bill": null, "n": 6, "work_ms_p50": 3377.0, "work_ms_p95": 3941}
+{"trial": "real2", "main_input": 803, "main_output": 65, "work_input": 20805, "work_output": 706, "test_micro_units": 203704, "actual_bill": null, "n": 6, "work_ms_p50": 3905.0, "work_ms_p95": 4433}
+{"trial": "interrupt1", "main_input": 808, "main_output": 65, "work_input": 3462, "work_output": 54, "test_micro_units": 38920, "actual_bill": null, "n": 1, "work_ms_p50": 3032, "work_ms_p95": 3032}
+{"trial": "r07", "source": "skydive.local", "timing": {"at": 22013872638, "bytes": 109243, "usage": {"Input": 2103, "State": "confirmed", "Output": 9, "CacheKnown": false, "CachedInput": 0}, "frames": [[20517413014, 125179686, 109243], [20769416512, 318145267, 109243], [20980889234, 480558898, 109243], [21154203169, 621433858, 109243], [21308930707, 766052945, 109243], [21562362032, 1119798278, 109243], [21855312307, 1266762345, 109243], [22013872638, 1410275346, 109243]], "source": "51bc69665a45d1b7678c2e126904b792bc6c9ea0171f220efade26310189750d", "capture_ms": 1410, "elapsed_ms": 36673}}
+{"trial": "r07b", "source": "skydive.local", "timing": {"at": 13811786974, "bytes": 109452, "usage": {"Input": 2078, "State": "confirmed", "Output": 166, "CacheKnown": false, "CachedInput": 0}, "frames": [[12669463277, 85685980, 109452], [12880589530, 253717276, 109452], [13060077232, 394962424, 109452], [13212445073, 525858842, 109452], [13356747652, 668639284, 109452], [13513816965, 807214417, 109452], [13664329948, 943285542, 109452], [13811786974, 1079529995, 109452]], "source": "05d4d60a2f02e36b37d52af3c9ab8291718659302dade3afdba6ee64d71a0e33", "capture_ms": 1079, "elapsed_ms": 23324}}
+{"trial": "last07", "source": "skydive.local", "timing": {"at": 14705828768, "bytes": 109578, "usage": {"Input": 2078, "State": "confirmed", "Output": 203, "CacheKnown": false, "CachedInput": 0}, "frames": [[13515200911, 114411150, 109578], [13754443052, 263021310, 109578], [13914334932, 431371463, 109578], [14098816710, 564797314, 109578], [14245311951, 702604860, 109578], [14395313664, 846510463, 109578], [14554051395, 987137293, 109578], [14705828768, 1125289112, 109578]], "source": "7ca2f0189e7a54cac85c149365294d56aa2ee41e170da0f05d6486eec8170cf4", "capture_ms": 1125, "elapsed_ms": 57048}}
+{"trial": "last01", "action": "click", "sample_ns": 11741406109, "sha": "ee4f0b6e49b21d1fd23f40df53e4086878c816c6e6dcd23f7ba520464a54843e", "guest": [163, 202, 1, 1, 0, 0, 0, 1, 11693747773, 11740957997, 53, 91]}
+{"trial": "last01", "action": "double", "sample_ns": 11955338241, "sha": "383c4ce63293ce2b2da8f8ec8078b5abad1ea400971fdd825c12f3f90a2522ab", "guest": [163, 202, 3, 3, 0, 0, 0, 3, 11905921487, 11955170102, 53, 91]}
+{"trial": "last01", "action": "key", "sample_ns": 12060916140, "sha": "de9b28fb8db99f8bf1a4ca2de6b72a0903b5283d9a247d53d43409a8fc36c971", "guest": [163, 202, 3, 3, 1, 0, 0, 3, 11905921487, 11955170102, 53, 91]}
+{"trial": "last01", "action": "down", "sample_ns": 12222038279, "sha": "53f860b617c8963dab8c38f55eaf66f3824e356241930086aab5aa80d25f3214", "guest": [163, 202, 4, 4, 1, 1, 0, 4, 12221875082, 12221875177, 53, 91]}
+{"trial": "last01", "action": "drag", "sample_ns": 12376934471, "sha": "3abf96fa0283801148d8c7b6368d3846c9a5dfcf7b6a2a3016463b1fcb31733c", "guest": [163, 202, 5, 5, 1, 1, 1, 4, 12330064487, 12376753083, 53, 91]}
+{"trial": "last01v", "action": "click", "sample_ns": 17401946828, "sha": "ee4f0b6e49b21d1fd23f40df53e4086878c816c6e6dcd23f7ba520464a54843e", "guest": [163, 202, 1, 1, 0, 0, 0, 1, 17350698137, 17401711957, 53, 91]}
+{"trial": "last01v", "action": "double", "sample_ns": 17639267361, "sha": "383c4ce63293ce2b2da8f8ec8078b5abad1ea400971fdd825c12f3f90a2522ab", "guest": [163, 202, 3, 3, 0, 0, 0, 3, 17589880948, 17639099227, 53, 91]}
+{"trial": "last01v", "action": "key", "sample_ns": 17714384623, "sha": "de9b28fb8db99f8bf1a4ca2de6b72a0903b5283d9a247d53d43409a8fc36c971", "guest": [163, 202, 3, 3, 1, 0, 0, 3, 17589880948, 17639099227, 53, 91]}
+{"trial": "last01v", "action": "down", "sample_ns": 17867616430, "sha": "53f860b617c8963dab8c38f55eaf66f3824e356241930086aab5aa80d25f3214", "guest": [163, 202, 4, 4, 1, 1, 0, 4, 17818308146, 17867443069, 53, 91]}
+{"trial": "last01v", "action": "drag", "sample_ns": 18018418979, "sha": "3abf96fa0283801148d8c7b6368d3846c9a5dfcf7b6a2a3016463b1fcb31733c", "guest": [163, 202, 5, 5, 1, 1, 1, 4, 18018075602, 18018075721, 53, 91]}

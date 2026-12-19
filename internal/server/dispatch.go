@@ -119,6 +119,10 @@ func (c *customers) start(parent context.Context) func() {
 		wg.Add(1)
 		go loop("automation", nil, 250*time.Millisecond, c.tickRules)
 	}
+	if c.remote != nil {
+		wg.Add(1)
+		go loop("remote_receipts", nil, 200*time.Millisecond, c.remoteDue)
+	}
 	if c.dm != nil {
 		// 跨 Bot 复用现有领取入口。同 Bot 仍由 PG 租约串行，零容量由原准入拒绝。
 		for range max(1, min(c.policy.Models, c.policy.Capacity, 2)) {
@@ -128,7 +132,7 @@ func (c *customers) start(parent context.Context) func() {
 		// 只增加空闲消费者。共用 run.pick、执行容量和模型槽，给聊天留一席。
 		for range max(0, min(c.policy.Models-1, c.policy.Capacity-1)) {
 			wg.Add(1)
-			go loop("child", nil, 250*time.Millisecond, func(ctx context.Context) error { return c.dm.ProcessChildWithReader(ctx, readChildPage) })
+			go loop("child", nil, 250*time.Millisecond, func(ctx context.Context) error { return c.dm.ProcessChildWithReader(ctx, c.readSource) })
 		}
 		wg.Add(1)
 		go loop("prediction", c.predictionsReady, 250*time.Millisecond, c.dm.Predict)

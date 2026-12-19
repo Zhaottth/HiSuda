@@ -12,11 +12,17 @@ var planMarket = regexp.MustCompile(`^region=([A-Z]{2})$`)
 func (c *customers) pricing(w http.ResponseWriter, r *http.Request, token []byte) {
 	var market, device any
 	var in struct {
-		Version int
-		Device  string `json:"device_id"`
-		Epoch   int64  `json:"control_epoch"`
-		Scope   string
-		Consent bool
+		Version     int
+		Device      string `json:"device_id"`
+		Epoch       int64  `json:"control_epoch"`
+		Scope       string
+		Consent     bool
+		Task        string `json:"task_id"`
+		Revision    int64  `json:"task_revision"`
+		Surface     string
+		Audio       *bool
+		Instruction string
+		Speed       string
 	}
 	switch r.URL.Path {
 	case "/api/catalog/plans":
@@ -27,11 +33,32 @@ func (c *customers) pricing(w http.ResponseWriter, r *http.Request, token []byte
 		}
 		market = match[1]
 	case "/api/skydive/sessions":
-		if !decode(w, r, &in, "version", "device_id", "control_epoch", "scope", "consent") {
+		if !decode(w, r, &in, "version", "device_id", "control_epoch", "scope", "consent", "task_id?", "task_revision?", "surface?", "audio?", "instruction?", "speed?") {
 			return
 		}
-		if in.Version != 1 || !uuid.MatchString(in.Device) || in.Epoch < 1 || in.Scope != "view" {
+		if in.Version != 1 || !uuid.MatchString(in.Device) || in.Epoch < 1 || in.Scope != "view" && in.Scope != "control" {
 			reject(w, 422, "invalid_device_request")
+			return
+		}
+		if in.Instruction != "" {
+			reject(w, 422, "computer_requires_dm")
+			return
+		}
+		if in.Speed != "" {
+			if !in.Consent || in.Surface != "X11:18" || in.Scope != "control" || in.Audio == nil || *in.Audio || in.Task != "" || in.Revision != 0 || (in.Speed != "balanced" && in.Speed != "demo" && in.Speed != "fast") {
+				reject(w, 403, "consent_required")
+				return
+			}
+			c.skyReply(w, r, token, "arm", map[string]any{"device_id": in.Device, "control_epoch": in.Epoch, "scope": "control", "surface": in.Surface, "audio": false, "speed": in.Speed, "consent": true})
+			return
+		}
+		if in.Task != "" || in.Surface != "" || in.Audio != nil || in.Scope == "control" {
+			if !uuid.MatchString(in.Task) || in.Revision <= 0 || in.Audio == nil || !*in.Audio && !in.Consent || *in.Audio || in.Surface != "X11:18" {
+				reject(w, 403, "consent_required")
+				return
+			}
+			p := map[string]any{"device_id": in.Device, "surface": in.Surface, "scope": in.Scope, "audio": false, "consent": true, "control_epoch": in.Epoch, "task_id": in.Task, "task_revision": in.Revision}
+			c.skyReply(w, r, token, "start", p)
 			return
 		}
 		device = in.Device
@@ -46,6 +73,19 @@ func (c *customers) pricing(w http.ResponseWriter, r *http.Request, token []byte
 		return
 	}
 	if device == nil {
+		if r.URL.Path == "/api/billing/entitlements" && c.batchEnabled() {
+			var fields map[string]json.RawMessage
+			var sky map[string]json.RawMessage
+			if json.Unmarshal(data, &fields) == nil && json.Unmarshal(fields["skydive"], &sky) == nil && sky != nil && string(sky["batch_plan"]) == "true" {
+				sky["keyframe"] = json.RawMessage("true")
+				if fastEnabled() {
+					sky["fast"] = json.RawMessage("true")
+				}
+				fields["skydive"], _ = json.Marshal(sky)
+				reply(w, 200, fields)
+				return
+			}
+		}
 		reply(w, 200, data)
 		return
 	}

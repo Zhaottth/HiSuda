@@ -270,7 +270,7 @@ func (a *AgentState) sendMessage(ctx context.Context, end ModelEnd) error {
 		call.Arguments = raw
 	}
 	if a.dm.Decision && call.Name == "TaskAction" && a.tool.spec.Name == call.Name && a.tool.spec.Target == a.dm.Audience {
-		scope := taskActionScope{TaskIDs: a.dm.Candidates, BotIDs: a.dm.Delegates, InputRefs: a.dm.Sources, AllowSilent: a.dm.Silent, AllowRecipientDM: a.dm.RecipientDM}
+		scope := taskActionScope{Computer: a.dm.Computer, TaskIDs: a.dm.Candidates, BotIDs: a.dm.Delegates, InputRefs: a.dm.Sources, AllowSilent: a.dm.Silent, AllowRecipientDM: a.dm.RecipientDM}
 		proposal, err := scope.decode(call.Arguments)
 		if err != nil || len(proposal.Actions) == 0 && proposal.Reply == "" {
 			return a.finishSend(ctx, end, nil)

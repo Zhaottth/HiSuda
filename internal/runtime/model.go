@@ -15,6 +15,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/Zhaottth/HiSuda/internal/desktop"
 )
 
 const (
@@ -256,8 +258,9 @@ type ModelReply struct {
 
 // ModelRequest is a single-use permit. Public output needs a separate release check.
 type ModelRequest struct {
-	spec    ModelSpec
-	claimed *atomic.Bool
+	spec       ModelSpec
+	claimed    *atomic.Bool
+	dispatched bool // Set only after the reservation and dispatch transaction committed.
 }
 
 func DevAccount(key string) string {
@@ -265,6 +268,7 @@ func DevAccount(key string) string {
 }
 
 type ModelSpec struct {
+	Observation                                                     *ScreenObservation `json:"-"`
 	Account                                                         string
 	RequestID, RootID, RunID, Purpose, ModelRef, ModelConfigVersion string
 	InputIDs                                                        []string
@@ -277,6 +281,16 @@ type ModelSpec struct {
 	OutputMode, ResponseSchema                                      string
 	WindowRef                                                       string `json:",omitempty"`
 	ClosedPairs                                                     int    `json:",omitempty"`
+}
+
+// 仅持有设备许可的工作回合或独立 Skydive 会话携带画面，不写入持久请求。
+type ScreenObservation struct {
+	Targets         []desktop.Control
+	FrameID         string
+	Device          string
+	Epoch, Sequence int64
+	Continuous      bool
+	PNG             []byte
 }
 
 type Message struct {
@@ -313,6 +327,29 @@ func (r *ModelRequest) Claim() (ModelSpec, error) {
 		return ModelSpec{}, &ModelError{"invalid_permit"}
 	}
 	return r.spec, nil
+}
+
+// ClaimDispatch shares Claim's single-use latch. In-memory developer requests
+// have no reservation and cannot be sent through a metered SDK adapter.
+func (r *ModelRequest) ClaimDispatch() (ModelSpec, error) {
+	if r == nil || !r.dispatched {
+		return ModelSpec{}, &ModelError{"dispatch_required"}
+	}
+	return r.Claim()
+}
+
+// Check a routed adapter before preparing an Effect. The final dispatch must
+// check the pinned account and profile again, including after a queue wake.
+func (a *AgentState) startModel(ctx context.Context, req *ModelRequest) (attempt, error) {
+	if route, ok := a.model.(interface{ ValidateModel(ModelSpec) error }); ok {
+		if a.store == nil && (a.restricted != req || !req.dispatched) {
+			return attempt{}, &ModelError{"dispatch_required"}
+		}
+		if err := route.ValidateModel(req.spec); err != nil {
+			return attempt{}, err
+		}
+	}
+	return a.store.startModel(ctx, req)
 }
 
 const predictionPurpose = "composer_prediction"

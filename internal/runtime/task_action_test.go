@@ -257,3 +257,32 @@ func TestTaskActionDelivery(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskActionDecisionConstraints(t *testing.T) {
+	tool := TaskActionTool()
+	for _, want := range []string{"task_description=\"\"", "actions=[]", "op=\"start\""} {
+		if !strings.Contains(tool.Description, want) {
+			t.Fatalf("TaskActionTool description missing %q: %s", want, tool.Description)
+		}
+	}
+
+	m := dmManifest{Decision: true, Audience: "u1", Computer: true, Sources: []string{"m1"}}
+	reg := m.sendTool()
+	if err := m.scopeDecision(&reg.spec); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"task_description=\"\"", "actions=[]", "op=\"start\"", "{\"op\":\"start\",\"mode\":\"computer\"}"} {
+		if !strings.Contains(reg.spec.Description, want) {
+			t.Fatalf("decision tool description missing %q: %s", want, reg.spec.Description)
+		}
+	}
+	request := ModelSpec{
+		ModelRef:    DevModel,
+		OutputLimit: 512,
+		ToolSpecs:   []ToolSpec{reg.spec},
+		Messages:    []Message{{Role: "user", Content: "你好"}},
+	}
+	if !fitsWindow(request, 4096) {
+		t.Fatal("scoped decision tool exceeds development window")
+	}
+}

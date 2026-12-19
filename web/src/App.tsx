@@ -1,3 +1,4 @@
+import { Computer, ComputerPane } from "./Computer";
 import { useComposerPrediction } from "./useComposerPrediction";
 import { Personal } from "./Personal";
 import { CameraCapture } from "./CameraCapture";
@@ -11,6 +12,7 @@ import {
   ChevronLeft,
   Menu,
   PanelLeft,
+  Monitor,
   Palette,
   Settings as Gear,
   Phone,
@@ -22,7 +24,6 @@ import {
   FolderOpen,
   Bookmark,
   ChevronRight,
-  Monitor,
   Plus,
   CirclePlus,
   Mic,
@@ -64,6 +65,12 @@ import { useNearbyGaze } from "./useNearbyGaze";
 
 import { useGroupMentions } from "./Mentions";
 import { GroupSettings, NewGroup, usePersonalGroups, type Conversation } from "./GroupChat";
+
+const FEATURES = {
+  scheduledTasks: false,
+  voiceCall: false,
+  autoRead: false,
+} as const;
 
 const show = (bot: Bot): Look => {
   const [shape, color, digest] = bot.avatar.split("/");
@@ -522,6 +529,7 @@ function Workspace({
       <Library
         signal={signal}
         bots={bots}
+        accent={primary ? botAccent(show(primary), dark) : undefined}
         materials={materials}
         onRemove={groups.unlink}
         visible={library}
@@ -781,7 +789,41 @@ function Chat({
   const [details, showDetails] = useState(false);
   const [audioInfo, explain] = useState<"通话" | "自动朗读">();
   const [overlay, setOverlay] = useState(false);
+  const [computerOpen, setComputerOpen] = useState(false);
+  const [computerActive, setComputerActive] = useState(false);
+  useEffect(() => {
+    if (!visible || "group" in bot) return;
+    let alive = true;
+    const ctrl = new AbortController();
+    fetch("/api/devices", { credentials: "same-origin", signal: ctrl.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { devices?: { bot_id: string; state: string }[] } | null) => {
+        if (!alive || !data?.devices) return;
+        setComputerActive(data.devices.some((d) => d.bot_id === bot.id && d.state === "active"));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+      ctrl.abort();
+    };
+  }, [visible, bot, computerOpen]);
+  const [dockWidth, setDockWidth] = useState(520);
+  const [resizingDock, setResizingDock] = useState(false);
+  const [wideSplit, setWideSplit] = useState(
+    () => typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches,
+  );
+  const workspaceRef = useRef<HTMLDivElement>(null);
   const desktop = sidebar !== undefined;
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const sync = () => setWideSplit(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+  useEffect(() => {
+    if (!visible) setComputerOpen(false);
+  }, [visible]);
   useEffect(() => {
     if (!visible) {
       showDetails(false);
@@ -915,8 +957,13 @@ function Chat({
       {desktop ? <Plus size={21} /> : <CirclePlus size={22} />}
     </button>
   );
+  const dockedComputer = computerOpen && wideSplit && !group;
   return (
     <>
+      <div
+        ref={workspaceRef}
+        className={"thread-workspace" + (dockedComputer ? " with-computer" : "")}
+      >
       <main
         className="thread"
         data-primary={primary || undefined}
@@ -1002,16 +1049,40 @@ function Chat({
             </div>
           </div>
           <div className="headtools">
-            <button
-              className="icon"
-              aria-label="通话可用性说明"
-              title="通话 · 尚未开放"
-              aria-haspopup="dialog"
-              onClick={() => explain("通话")}
-            >
-              <Phone size={20} />
-            </button>
-            {group ? (goPrimary && <button className="icon" aria-label="回主搭档" title="回主搭档" onClick={goPrimary}><Star size={19}/></button>) : desktop ? (
+            {!group && (
+              <button
+                className={"icon head-computer" + (computerActive ? " is-active" : "")}
+                aria-label={computerOpen ? (desktop ? "收起云电脑分屏" : "关闭云电脑") : (desktop ? "打开云电脑分屏" : "打开云电脑")}
+                title={computerActive ? "云电脑 · 运行中" : computerOpen ? "收起云电脑" : "打开云电脑"}
+                aria-pressed={computerOpen}
+                onClick={() => setComputerOpen((v) => !v)}
+              >
+                <Monitor size={19} />
+                {computerActive && <i className="computer-dot" aria-label="云电脑运行中" />}
+              </button>
+            )}
+            {FEATURES.voiceCall && (
+              <button
+                className="icon"
+                aria-label="通话可用性说明"
+                title="通话 · 尚未开放"
+                aria-haspopup="dialog"
+                onClick={() => explain("通话")}
+              >
+                <Phone size={20} />
+              </button>
+            )}
+            {group ? (goPrimary && <button className="icon" aria-label="回主搭档" title="回主搭档" onClick={goPrimary}><Star size={19}/></button>) : (!desktop && FEATURES.autoRead) ? (
+              <button
+                className="icon"
+                aria-label="自动朗读可用性说明"
+                title="自动朗读 · 尚未开放"
+                aria-haspopup="dialog"
+                onClick={() => explain("自动朗读")}
+              >
+                <VolumeOff size={21} />
+              </button>
+            ) : (
               <button
                 className="icon"
                 aria-label="更多聊天设置"
@@ -1021,16 +1092,6 @@ function Chat({
                 onClick={toggleDetails}
               >
                 <Ellipsis />
-              </button>
-            ) : (
-              <button
-                className="icon"
-                aria-label="自动朗读可用性说明"
-                title="自动朗读 · 尚未开放"
-                aria-haspopup="dialog"
-                onClick={() => explain("自动朗读")}
-              >
-                <VolumeOff size={21} />
               </button>
             )}
           </div>
@@ -1210,6 +1271,53 @@ function Chat({
           </div>
         )}
       </main>
+      {dockedComputer && !("group" in bot) && (
+        <>
+          <div
+            className={"computer-resizer" + (resizingDock ? " is-dragging" : "")}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="调节云电脑分屏宽度"
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              setResizingDock(true);
+            }}
+            onPointerMove={(e) => {
+              if (!resizingDock || !workspaceRef.current) return;
+              const rect = workspaceRef.current.getBoundingClientRect();
+              const next = Math.round(rect.right - e.clientX);
+              const maxW = Math.max(420, Math.round(rect.width * 0.72));
+              setDockWidth(Math.max(380, Math.min(maxW, next)));
+            }}
+            onPointerUp={() => setResizingDock(false)}
+            onPointerCancel={() => setResizingDock(false)}
+          />
+          <aside className="computer-dock" style={{ width: dockWidth }}>
+            <ComputerPane
+              bot={bot}
+              snapshot={snapshot}
+              docked={true}
+              onActiveChange={setComputerActive}
+              onClose={() => setComputerOpen(false)}
+              assign={() => requestAnimationFrame(() => field.current?.focus())}
+            />
+          </aside>
+        </>
+      )}
+      </div>
+      {computerOpen && !wideSplit && !("group" in bot) && (
+        <ComputerPane
+          bot={bot}
+          snapshot={snapshot}
+          docked={false}
+          onActiveChange={setComputerActive}
+          onClose={() => setComputerOpen(false)}
+          assign={() => {
+            setComputerOpen(false);
+            requestAnimationFrame(() => field.current?.focus());
+          }}
+        />
+      )}
       {audioInfo && (
         <dialog
           aria-label={audioInfo + "说明"}
@@ -1253,6 +1361,14 @@ function Chat({
             void refresh();
           }}
           close={() => showDetails(false)}
+          openComputer={() => {
+            showDetails(false);
+            setComputerOpen(true);
+          }}
+          assign={() => {
+            showDetails(false);
+            requestAnimationFrame(() => field.current?.focus());
+          }}
           customize={customize}
           makePrimary={makePrimary}
           openLibrary={openLibrary}
@@ -1464,6 +1580,7 @@ const preferenceChanges =
   typeof BroadcastChannel === "function" ? new BroadcastChannel("hisuda-preferences") : undefined;
 
 function CompanionDetails({
+  assign,
   bot,
   primary,
   look,
@@ -1478,6 +1595,7 @@ function CompanionDetails({
   close,
   customize,
   makePrimary,
+  openComputer,
   openLibrary,
   goPrimary,
   jump,
@@ -1485,6 +1603,7 @@ function CompanionDetails({
   bot: Bot;
   primary: boolean;
   look: Look;
+  assign: () => void;
   snapshot?: Snapshot;
   mobile: boolean;
   full: boolean;
@@ -1496,6 +1615,7 @@ function CompanionDetails({
   close: () => void;
   customize: () => void;
   makePrimary?: () => void;
+  openComputer: () => void;
   openLibrary: () => void;
   goPrimary?: () => void;
   jump: (id: string) => void;
@@ -1546,13 +1666,7 @@ function CompanionDetails({
       {mobile ? <Ellipsis size={22} /> : <Gear size={18} />}
     </button>
   );
-  const computer = (
-    <div className="capability">
-      <Monitor size={19} />
-      <span>{mobile ? "电脑" : "搭档的电脑"}</span>
-      <small>未接入</small>
-    </div>
-  );
+  const computer = <Computer bot={bot} mobile={mobile} snapshot={snapshot} assign={assign} onOpen={openComputer} />;
   const libraryLink = (
     <button onClick={openLibrary}>
       <FolderOpen size={19} />
@@ -1638,19 +1752,27 @@ function CompanionDetails({
           )}
         </div>
       )}
-      {(mobile || !library) && (
+      {((mobile && (FEATURES.scheduledTasks || FEATURES.voiceCall)) || (!mobile && !library)) && (
         <>
-          <h3>{mobile ? "搭档功能" : "例行任务"}</h3>
+          {mobile ? (
+            <h3>搭档功能</h3>
+          ) : (
+            FEATURES.scheduledTasks && <h3>例行任务</h3>
+          )}
           <div className={mobile ? "detail-group" : "desktop-activity"}>
-            <div className="capability">
-              <Clock3 size={19} /><span>定时任务</span><small>未开放</small>
-            </div>
+            {FEATURES.scheduledTasks && (
+              <div className="capability">
+                <Clock3 size={19} /><span>定时任务</span><small>未开放</small>
+              </div>
+            )}
             {!mobile && <h3>电脑</h3>}
             {!mobile && computer}
-            {!mobile && <h3>语音聊天</h3>}
-            <div className="capability">
-              <Phone size={19} /><span>语音通话</span><small>未开放</small>
-            </div>
+            {!mobile && FEATURES.voiceCall && <h3>语音聊天</h3>}
+            {FEATURES.voiceCall && (
+              <div className="capability">
+                <Phone size={19} /><span>语音通话</span><small>未开放</small>
+              </div>
+            )}
           </div>
         </>
       )}

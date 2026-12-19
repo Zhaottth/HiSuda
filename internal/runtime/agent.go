@@ -312,6 +312,8 @@ func (f *FollowUpQueue) requeueFront(item QueuedInput) {
 // AgentState has one owner, the session's synchronous RunAgent caller.
 // Steering and follow-up inputs may arrive concurrently through their queues.
 type AgentState struct {
+	computer        *computerTurn
+	restricted      *ModelRequest
 	dm              *dmManifest
 	store           *historyStore
 	inputKey        string
@@ -408,9 +410,15 @@ func (a *AgentState) RunAgent(ctx context.Context, text string, data TurnContext
 	if a.needsResume {
 		return nil, errors.New("pending_input_requires_resume")
 	}
-	req, err := NewDevRequest(text)
-	if err != nil {
-		return nil, err
+	req := a.restricted
+	if req == nil {
+		var err error
+		req, err = NewDevRequest(text)
+		if err != nil {
+			return nil, err
+		}
+	} else if len(req.spec.Messages) != 1 || req.spec.Messages[0] != (Message{Role: "user", Content: text}) {
+		return nil, &ModelError{"invalid_room_turn"}
 	}
 	// Admit the direct input in the same order as concurrent steering.
 	// No request is active yet, so there is no stream to interrupt.
@@ -436,6 +444,9 @@ func (a *AgentState) RunAgent(ctx context.Context, text string, data TurnContext
 }
 
 func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContext, emit func(ModelDelta) error, answerOnly bool) (ends []ModelEnd, failure error) {
+	if a.computer != nil {
+		req.spec.Deadline = time.Now().Add(150 * time.Second)
+	}
 	scope := NewCancellationScope(ctx, req.spec.Deadline)
 	defer scope.Close()
 	deadline, _ := scope.Deadline()
@@ -496,6 +507,14 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 			if err := a.project(req, data); err != nil {
 				return receipts, err
 			}
+			if a.computer != nil {
+				if e := a.computer.project(scope.Context(), &req.spec); e != nil {
+					return receipts, e
+				}
+				if until := time.Now().Add(35 * time.Second); until.Before(deadline) {
+					req.spec.Deadline = until
+				}
+			}
 			if a.dm != nil && (req.spec.OutputMode == "publish_complete" || req.spec.OutputMode == "publish_frames") {
 				if err := a.projectWindow(scope, req); err != nil {
 					return receipts, err
@@ -543,7 +562,7 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 					return reqScope.Err()
 				}
 			}
-			modelAttempt, err := a.store.startModel(reqScope.Context(), req)
+			modelAttempt, err := a.startModel(reqScope.Context(), req)
 			if err != nil {
 				a.steering.clearPlainInterrupt()
 				reqScope.Close()
@@ -562,7 +581,11 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 					return reqScope.Err()
 				}
 			}
+			startRequest := time.Now()
 			end, err := a.request(reqScope, req, sink)
+			if req.spec.Purpose == "skydive" {
+				end.First = startRequest
+			}
 			a.steering.clearPlainInterrupt()
 			steeredInterrupt := reqScope.Reason() == TerminationSteered && scope.Reason() == TerminationNone
 			reqScope.Close()
@@ -648,6 +671,31 @@ func (a *AgentState) run(ctx context.Context, req *ModelRequest, data TurnContex
 			if end.RequestID != req.spec.RequestID || end.State != "completed" {
 				receipts = append(receipts, end)
 				return receipts, &ModelError{"invalid_response"}
+			}
+			if a.computer != nil {
+				if req.spec.Purpose == "skydive" {
+					more, e := a.computer.batch(scope.Context(), &end, proof)
+					if more || e != nil {
+						if save := a.store.receipt(&modelAttempt, "succeeded", proof, nil); save != nil {
+							return receipts, save
+						}
+						if e != nil {
+							return receipts, e
+						}
+						req = newRequest(newID(), runID, nil, nil)
+						continue
+					}
+				} else if end.FinishReason == "tool_calls" {
+					if e := a.computer.execute(scope.Context(), end, a.store, &modelAttempt, proof); e != nil {
+						return receipts, e
+					}
+					req = newRequest(newID(), runID, nil, nil)
+					continue
+				}
+				if !a.computer.worker.Current(scope.Context()) {
+					_ = a.store.receipt(&modelAttempt, "succeeded", proof, nil)
+					return receipts, errComputer
+				}
 			}
 			var child *childInput
 			if a.dm != nil {

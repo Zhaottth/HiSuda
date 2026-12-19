@@ -107,7 +107,7 @@ func (c *customers) files(w http.ResponseWriter, r *http.Request, token []byte, 
 			reject(w, 422, "invalid_upload")
 			return
 		}
-		if officeMedia(in.Name) != "" || strings.HasPrefix(in.Media, officePrefix) {
+		if in.Media == "video/mp4" || officeMedia(in.Name) != "" || strings.HasPrefix(in.Media, officePrefix) {
 			reject(w, 422, "box_output_required")
 			return
 		}
@@ -316,6 +316,18 @@ func scanFile(ctx context.Context, in io.Reader, media string) error {
 		return e
 	}
 	kind, _, _ := strings.Cut(http.DetectContentType(header), ";")
+	if media == "video/mp4" && kind == "video/mp4" && bytes.Contains(header, []byte("moov")) {
+		return nil
+	}
+	if media == skillMedia && kind == "application/zip" {
+		data, e := io.ReadAll(io.LimitReader(buf, (64<<10)+1))
+		if e == nil {
+			if _, ok := parsePackage(ctx, data, make(map[string]string)); ok {
+				return nil
+			}
+		}
+		return errInvalidFile
+	}
 	if kind == "application/zip" && strings.HasPrefix(media, officePrefix) {
 		return scanOffice(ctx, buf, media)
 	}
@@ -635,4 +647,18 @@ func (c *customers) boxOutput(ctx context.Context, job boxDispatch, worker any, 
 	res.Result.Version = ref.ID
 	res.Result.Class = result.Classification
 	return nil
+}
+
+func (c *customers) checkBoxBlock(ctx context.Context, a host.BoxAction) bool {
+	if c.volume == nil {
+		return false
+	}
+	f, e := c.regular(a.Version)
+	if e != nil {
+		return false
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, e := io.Copy(h, io.LimitReader(f, host.MaxBoxFile+1))
+	return ctx.Err() == nil && e == nil && n > 0 && n <= host.MaxBoxFile && hex.EncodeToString(h.Sum(nil)) == a.SHA
 }

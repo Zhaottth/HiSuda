@@ -14,6 +14,7 @@ import (
 // TaskAction@1 只描述主模型本轮提议。候选和免发依据由调用方提供，不能随参数自报。
 type taskActionScope struct {
 	TaskIDs, BotIDs, InputRefs []string
+	Computer                   bool
 	AllowSilent                bool
 	AllowRecipientDM           bool
 }
@@ -125,6 +126,8 @@ func (s taskActionScope) validStart(a taskOperation, prior []taskOperation) bool
 		return false
 	}
 	switch a.Mode {
+	case "computer":
+		return s.Computer && len(prior) == 0 && a.TaskID == "" && a.Goal == "" && a.InputRefs == nil && a.TargetBotID == ""
 	case "amend":
 		if a.TaskID == "" || a.TargetBotID != "" {
 			return false
@@ -181,7 +184,7 @@ func (s taskActionScope) validate(out taskAction) error {
 		}
 		switch a.Op {
 		case "start":
-			if !s.validStart(a, out.Actions[:i]) {
+			if a.Mode == "computer" && len(out.Actions) != 1 || !s.validStart(a, out.Actions[:i]) {
 				return bad
 			}
 		case "stop":
@@ -243,6 +246,6 @@ func TaskActionTool() ToolSpec {
 	add(`"op":{"type":"string","enum":["totop"]},"result_of":{"type":"integer","minimum":0}`, `"op","result_of"`)
 	schema := `{"type":"object","properties":{"task_description":` + short + `,"actions":{"type":"array","items":{"anyOf":[` + strings.Join(variants, ",") + `]}},"reply":{"type":"string"}},"required":["task_description","actions","reply"],"additionalProperties":false}`
 	return ToolSpec{Name: "TaskAction", Version: "1", InputSchema: schema, SchemaDigest: digest(schema),
-		Description: "Answer all questions. Chat or clarify with empty task_description and actions. Use only authorized targets. Stop or expedite only on explicit request. result_of indexes prior starts from zero. Omit reply only for silent delivery.",
+		Description: "Reply directly. Keep task_description=\"\" and actions=[] for chat, greetings, follow-ups, explanations, writing/code Q&A, quotes, questions, negation, or ambiguity. Output op=\"start\" only on explicit external tool, background, delegation, or computer request. Authorized targets only. result_of is 0-based.",
 		Scope:       "chat", Executor: "product", SideEffectClass: "control"}
 }

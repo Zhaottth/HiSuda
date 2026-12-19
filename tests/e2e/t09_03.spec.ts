@@ -257,9 +257,12 @@ async function checkGroups(page: Page) {
   await field(page).fill("草稿");
   await row(page, 6).locator(".bubble").click(right);
   await button(page, "更多表情").click();
-  await button(page, "引用回复 ✨").click();
-  await expect(field(page)).toHaveValue("草稿✨");
-  await button(page, "取消回复").click();
+  await button(page, "贴表情 ✨").click();
+  await expect(field(page)).toHaveValue("草稿");
+  await expect(row(page, 6).getByRole("button", {name:"取消表情 ✨"})).toBeVisible();
+  await expect(page.locator(".reply-draft")).toHaveCount(0);
+  await row(page, 6).getByRole("button", {name:"取消表情 ✨"}).click();
+  await expect(row(page, 6).locator(".reaction-badge")).toHaveCount(0);
   await field(page).fill("");
 }
 

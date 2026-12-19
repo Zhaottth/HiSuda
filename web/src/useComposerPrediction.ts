@@ -7,7 +7,7 @@ type Attempt = {
   answer: Message;
   id?: string;
   text?: string;
-  deadline: number;
+  displayUntil?: number;
   timer?: number;
   checking?: boolean;
   feedback?: Promise<boolean>;
@@ -76,7 +76,7 @@ export function useComposerPrediction(
       !composing.current && field.current?.value === "";
   }
   function valid(a: Attempt) {
-    return eligible(a) && performance.now() < a.deadline;
+    return eligible(a) && a.displayUntil !== undefined && performance.now() < a.displayUntil;
   }
   function matches(a: Attempt, p: Prediction) {
     return p.state === "ready" && !!p.suggestion && p.prediction_id === a.id &&
@@ -91,32 +91,37 @@ export function useComposerPrediction(
     const m = a.answer;
     let p = await client.predict(m.room_id, m.id, m.message_revision, a.nonce, signal);
     a.id = p.prediction_id;
-    if (!valid(a)) {
+    if (!eligible(a)) {
       if (current.current === a) clear("inactive");
       else cancel(a, "inactive"); // edit before the 202 response
       return;
     }
     if (!a.id || p.state !== "pending") return clear("changed");
+    // 两秒从服务端受理起算。202 后只查原请求，按服务端剩余时间退避。
+    let remaining = 2000;
+    const pollUntil = performance.now() + remaining;
     let backoff = 80;
-    while (valid(a) && p.state === "pending") {
-      const wait = Math.max(p.retry_ms ?? 0, Math.min(backoff, a.deadline - performance.now()));
+    while (p.state === "pending" && performance.now() < pollUntil) {
+      const wait = Math.max(p.retry_ms ?? 0, Math.min(backoff, remaining));
       await new Promise((resolve) => window.setTimeout(resolve, wait));
-      // A final status read may cross the inference deadline. Only the server
-      // can attest that a result was ready in time. Never extend that deadline.
       if (!eligible(a)) break;
       const start = performance.now();
       p = await client.prediction(a.id, a.nonce, signal);
       if (!eligible(a)) break;
       if (matches(a,p)) {
         a.text = p.suggestion!;
-        a.deadline = start + p.remaining_ms!;
+        a.displayUntil = start + p.remaining_ms!;
         if (!valid(a)) break;
         show(a.text);
         a.timer = window.setTimeout(() => {
           if (a === current.current) clear("expired");
-        }, a.deadline - performance.now());
+        }, a.displayUntil - performance.now());
         return;
       }
+      // 仅允许同一请求的剩余时间递减，防止异常回执反复续期。
+      if (p.state !== "pending" || p.prediction_id !== a.id || p.remaining_ms === undefined ||
+          !Number.isSafeInteger(p.remaining_ms) || p.remaining_ms < 0 || p.remaining_ms >= remaining) break;
+      remaining = p.remaining_ms;
       backoff = Math.min(backoff * 1.5, 400);
     }
     if (a === current.current) clear("expired");
@@ -156,7 +161,7 @@ export function useComposerPrediction(
     if (latest.state === "streaming") return;
     waiting.current = "";
     if (!atEnd() || composing.current || latest.sender_kind !== "bot" || latest.state !== "published" || !latest.body) return;
-    const attempt: Attempt = { nonce: crypto.randomUUID(), answer: latest, deadline: performance.now() + 2000 };
+    const attempt: Attempt = { nonce: crypto.randomUUID(), answer: latest };
     current.current = attempt;
     void request(attempt).catch((e) => failed(attempt,e));
   });

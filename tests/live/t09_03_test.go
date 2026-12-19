@@ -54,7 +54,13 @@ func TestWebSession(t *testing.T) {
 			key := s.RequestID
 			parts := []string{"可以。先沿着湖边散步，", "再去附近的小店坐坐。"}
 			wait := 350 * time.Millisecond
-			switch s.Messages[1].Content {
+			// 当前消息已封装为单轮输入，旧的分帧回归仍按相同的测试数据验证。
+			text := s.Messages[len(s.Messages)-1].Content
+			var turn struct{ Inputs []struct{ Text string } }
+			if json.Unmarshal([]byte(text), &turn) == nil && len(turn.Inputs) > 0 {
+				text = turn.Inputs[len(turn.Inputs)-1].Text
+			}
+			switch text {
 			case "断网测试":
 				wait = time.Second
 			case "中断测试":
@@ -84,7 +90,12 @@ func TestWebSession(t *testing.T) {
 			if len(parts) < 2 {
 				return nil // Deliberately incomplete stream, with or without a prefix.
 			}
-			return emit(runtime.ModelDelta{Text: rec(key, "seal", `,"last_segment_seq":2`)})
+			// 之前中断或空答的输入可能随本次一起投影，只核销最后一个回答。
+			answered, err := json.Marshal(s.InputIDs[len(s.InputIDs)-1:])
+			if err != nil {
+				return err
+			}
+			return emit(runtime.ModelDelta{Text: rec(key, "seal", `,"last_segment_seq":2,"answered":`+string(answered))})
 		}}
 		if isolated {
 			// Only this explicit test uses a published fixture pair as input.

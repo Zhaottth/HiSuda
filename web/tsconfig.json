@@ -14,5 +14,5 @@
       "@playwright/test": ["./node_modules/@playwright/test"]
     }
   },
-  "include": ["src", "*.config.ts", "../tests/e2e/t09_03.spec.ts", "../tests/e2e/t09_04.spec.ts", "../tests/e2e/t10_04.spec.ts", "../tests/e2e/t12_02.spec.ts"]
+  "include": ["src", "*.config.ts", "../tests/e2e/t09_03.spec.ts", "../tests/e2e/t09_04.spec.ts", "../tests/e2e/t10_04.spec.ts", "../tests/e2e/t15_02.spec.ts", "../tests/e2e/t12_02.spec.ts"]
 }

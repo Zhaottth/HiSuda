@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import {
   Bookmark,
   ChevronLeft,
@@ -107,6 +107,7 @@ export type Materials = ReturnType<typeof useMaterials>;
 export function Library({
   signal,
   bots,
+  accent,
   materials,
   onRemove,
   visible,
@@ -117,6 +118,7 @@ export function Library({
 }: {
   signal: AbortSignal;
   bots: Bot[];
+  accent?: CSSProperties;
   materials: Materials;
   onRemove: (id: string) => void;
   visible: boolean;
@@ -199,7 +201,7 @@ export function Library({
     selection?.name ??
     (panel === "create" ? "添加资料" : panel === "folder" ? "新建空间" : "显示选项");
   return (
-    <main className="library" aria-label="资料空间">
+    <main className="library" aria-label="资料空间" style={accent}>
       <header className="lib-head">
         <button className="icon lib-return" aria-label="返回聊天" onClick={close}>
           <Menu size={20} />
@@ -274,8 +276,10 @@ export function Library({
         )}
         {!folder && category === "全部" && <StoredFiles signal={signal} bots={bots} term={term} />}
         {findFolders.length > 0 && (
-          <section>
-            <h2>空间</h2>
+          <section className="lib-section">
+            <div className="lib-section-head">
+              <h2>空间</h2>
+            </div>
             {findFolders.map((name) => (
               <button key={name} className="lib-entry" onClick={() => browse(name)}>
                 <i>
@@ -288,11 +292,18 @@ export function Library({
             ))}
           </section>
         )}
-        <section>
-          <h2>本页资料</h2>
+        <section className="lib-section">
+          <div className="lib-section-head">
+            <div className="lib-section-title">
+              <h2>本页资料</h2>
+              <span className="lib-badge lib-badge-local">仅本页暂存</span>
+            </div>
+          </div>
           {noResults && (
             <div className="lib-empty">
-              <FolderOpen size={31} />
+              <div className="lib-empty-icon">
+                <FolderOpen size={26} />
+              </div>
               <b>
                 {term
                   ? "没有匹配的资料"
@@ -302,6 +313,11 @@ export function Library({
                       ? "还没有图像"
                       : "还没有本页资料"}
               </b>
+              {!term && (
+                <span className="lib-empty-desc">
+                  可从设备或已挂载云盘导入，供本页对话随时引用，不会自动上传。
+                </span>
+              )}
               {!term && (
                 <button onClick={() => setPanel("create")} disabled={busy}>
                   添加到本页
@@ -380,25 +396,38 @@ export function Library({
             </header>
             {panel === "create" && (
               <>
-                <button
-                  className="pick"
-                  onClick={() => {
-                    setPanel(undefined);
-                    picker.current?.click();
-                  }}
-                >
-                  <FilePlus2 size={19} />
-                  选择设备或云端文件
-                </button>
-                {!folder && (
-                  <button className="pick" onClick={() => setPanel("folder")}>
-                    <FolderPlus size={19} />
-                    新建空间
+                <div className="lib-choices">
+                  <button
+                    className="lib-choice"
+                    onClick={() => {
+                      setPanel(undefined);
+                      picker.current?.click();
+                    }}
+                  >
+                    <span className="lib-choice-icon">
+                      <FilePlus2 size={20} />
+                    </span>
+                    <span className="lib-choice-text">
+                      <strong>选择设备或云端文件</strong>
+                      <small>从本机或系统已挂载云盘导入到本页</small>
+                    </span>
+                    <ChevronRight size={16} />
                   </button>
-                )}
-                <p className="lib-note">
-                  可选系统已连接的云盘文件。支持 UTF-8 文本 TXT、MD、CSV（32 KiB 内），图片 PNG、JPG、WebP（4 MiB、1200
-                  万像素内）。本页最多 24 份，刷新或退出后清空。
+                  {!folder && (
+                    <button className="lib-choice" onClick={() => setPanel("folder")}>
+                      <span className="lib-choice-icon folder">
+                        <FolderPlus size={20} />
+                      </span>
+                      <span className="lib-choice-text">
+                        <strong>新建空间</strong>
+                        <small>按主题整理当前页里的临时资料</small>
+                      </span>
+                      <ChevronRight size={16} />
+                    </button>
+                  )}
+                </div>
+                <p className="lib-hint">
+                  支持 UTF-8 文本 TXT、MD、CSV（32 KiB 内）及图片 PNG、JPG、WebP（4 MiB、1200 万像素内）。本页最多 24 份，刷新或退出后清空。
                 </p>
               </>
             )}

@@ -146,6 +146,15 @@ test("@T09.04 已发布答复、独立预测与显式发送", async ({page})=>{
   await tap();
   await tap();
   await expect(input).toHaveValue(next);
+  if (!live) {
+    // Exercise the other ordering: the answer has already been inserted
+    // and the suggestion has disappeared when the next touch lands.
+    await expect(mobile).toHaveCount(0);
+    await tap();
+    await expect(input).toHaveValue(next);
+    await expect(input).toBeFocused();
+    await shot(page,"09-draft");
+  }
   await expect.poll(()=>feedback).toBe(true);
   await touch.send("Emulation.setTouchEmulationEnabled",{enabled:false});
   await touch.detach();
@@ -190,6 +199,11 @@ test("@T09.04 已发布答复、独立预测与显式发送", async ({page})=>{
     await input.fill("");
     await page.waitForTimeout(450);
     await expect(hint(page)).toHaveCount(0);
+    // 仅延迟这一轮到达服务端的时间，保留受理后 1810 ms 的模型夹具。
+    await page.route("**/rooms/*/composer-predictions", async route => {
+      await new Promise(resolve => setTimeout(resolve, 450));
+      await route.fallback();
+    }, { times: 1 });
     await send("临近截止时的回答");
     await page.locator(".timeline").evaluate(el=>{ el.scrollTop=0; });
     await expect(hint(page)).toHaveCount(0);

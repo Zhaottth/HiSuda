@@ -2,4 +2,13 @@
 /web/dist/
 /web/test-results/
 /web/playwright-report/
-/hisuda_v2/ux-images/2026-12-16/
+
+# Local blueprints and UI review evidence
+/hisuda_v2/
+/docs/reports/*.png
+
+# Local builds and Python bytecode
+/hisuda
+/hisuda.exe
+__pycache__/
+*.py[cod]

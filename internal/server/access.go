@@ -11,16 +11,23 @@ import (
 	"time"
 
 	"github.com/Zhaottth/HiSuda/internal/runtime"
+	"github.com/Zhaottth/HiSuda/internal/runtime/providers"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type customers struct {
+	remote           *runtime.RemoteConfig
+	channels         map[string]runtime.IdentityChannel
+	shared           runtime.ModelInterface
+	skyReady         bool
 	boxes            *boxEndpoint
 	dm               *runtime.DMs
 	messagesReady    chan struct{}
 	predictionsReady chan struct{}
 	events           sync.Map
+	desktopActions   sync.Map
+	demos            sync.Map
 	streams          chan struct{}
 	control, worker  *pgxpool.Pool
 	dir              *os.Root
@@ -74,6 +81,13 @@ func openCustomers(ctx context.Context, d *runtime.Database, p runtime.Dispatch,
 		return nil, errors.New("control_pool")
 	}
 	c := &customers{boxes: boxes, db: db, streams: make(chan struct{}, 32), control: control, passwords: make(chan struct{}, 2), policy: p, wake: make(chan struct{}, 1)}
+	c.channels = d.TestChannels
+	if os.Getenv("HISUDA_TEST_DIR") != "" {
+		c.remote = d.TestRemote
+	}
+	if d.TestSharedRooms {
+		c.shared = model
+	}
 	if path != "" || boxes != nil {
 		c.worker, err = pgxpool.NewWithConfig(ctx, cfg.Copy())
 		if err != nil {
@@ -101,7 +115,22 @@ func openCustomers(ctx context.Context, d *runtime.Database, p runtime.Dispatch,
 	}
 	if mode != "" {
 		c.predictionsReady = make(chan struct{}, 1)
-		c.dm, err = runtime.OpenDMs(ctx, d, model, mode == "publish_frames", c.signalRoom)
+		cfgDM := *d
+		if boxes != nil && cfgDM.CaptureChild == nil {
+			cfgDM.CaptureChild = c.desktopSource
+		}
+		if boxes != nil {
+			cfgDM.Computer = c.openComputer
+			if cfgDM.ComputerModel == nil {
+				if model := providers.HunyuanComputer(); model != nil {
+					cfgDM.ComputerModel = model
+				}
+			}
+			if v, ok := cfgDM.ComputerModel.(interface{ SkydiveReady() bool }); ok {
+				c.skyReady = v.SkydiveReady()
+			}
+		}
+		c.dm, err = runtime.OpenDMs(ctx, &cfgDM, model, mode == "publish_frames", c.signalRoom)
 		if err != nil {
 			c.close()
 			return nil, err
@@ -115,6 +144,12 @@ func failure(w http.ResponseWriter, err error) {
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) {
 		switch pg.Code {
+		case "HS171":
+			reject(w, 403, "skydive_not_entitled")
+			return
+		case "HS173":
+			reject(w, 503, "skydive_unavailable")
+			return
 		case "28P01":
 			reject(w, 401, "authentication_failed")
 			return
@@ -156,6 +191,14 @@ func (c *customers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reject(w, 403, "origin_rejected")
 		return
 	}
+	if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/devices/") && strings.HasSuffix(r.URL.Path, "/view") {
+		c.desktopView(w, r)
+		return
+	}
+	if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/devices/") && strings.HasSuffix(r.URL.Path, "/actions") {
+		c.desktopActionsStream(w, r)
+		return
+	}
 	if r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/events") {
 		parts := strings.Split(r.URL.Path, "/")
 		if len(parts) == 5 && parts[1] == "api" && (parts[2] == "rooms" || parts[2] == "tasks") && uuid.MatchString(parts[3]) {
@@ -168,7 +211,13 @@ func (c *customers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	ttl := 5 * time.Second
+	if strings.HasPrefix(r.URL.Path, "/api/skydive/sessions/") || strings.HasPrefix(r.URL.Path, "/api/devices/") && strings.HasSuffix(r.URL.Path, "/demo") {
+		// 仅本机视觉档案允许冷载入，设备和控制许可仍独立过期。
+		ttl = 78 * time.Second
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(82 * time.Second))
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), ttl)
 	defer cancel()
 	r = r.WithContext(ctx)
 	switch r.Method + " " + r.URL.Path {
@@ -186,6 +235,9 @@ func (c *customers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "POST /api/auth/password":
 		c.password(w, r)
 		return
+	case "POST /api/auth/links/start", "POST /api/auth/links/finish":
+		c.link(w, r)
+		return
 	}
 	cookies := r.CookiesNamed(sessionCookie)
 	if len(cookies) != 1 || len(cookies[0].Value) != 64 {
@@ -195,6 +247,34 @@ func (c *customers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	token := digest(cookies[0].Value)
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
 	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == "GET" && len(parts) == 4 && parts[0] == "api" && parts[1] == "account" && parts[2] == "room-history" {
+		c.personalArchive(w, r, token, parts[3])
+		return
+	}
+	if r.Method == "POST" && r.URL.Path == "/api/shared-rooms" {
+		if c.shared == nil {
+			reject(w, 503, "rooms_unconfigured")
+			return
+		}
+		c.sharedRoom(w, r, token)
+		return
+	}
+	if len(parts) == 4 && parts[0] == "api" && parts[1] == "apps" && uuid.MatchString(parts[2]) && (parts[3] == "tools" || parts[3] == "test") {
+		c.appCatalog(w, r, token, parts[2], parts[3])
+		return
+	}
+	if r.URL.Path == "/api/apps/connections" {
+		c.apps(w, r, token)
+		return
+	}
+	if len(parts) >= 2 && parts[0] == "api" && parts[1] == "skills" {
+		c.skills(w, r, token, parts[2:])
+		return
+	}
+	if len(parts) >= 4 && parts[0] == "api" && parts[1] == "skydive" && parts[2] == "sessions" && uuid.MatchString(parts[3]) {
+		c.skyAction(w, r, token, parts[3:])
+		return
+	}
 	switch r.Method + " " + r.URL.Path {
 	case "GET /api/catalog/plans", "GET /api/billing/entitlements", "GET /api/billing/quotas", "POST /api/skydive/sessions":
 		c.pricing(w, r, token)

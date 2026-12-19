@@ -3,15 +3,43 @@
   color: var(--ink);
 }
 .library {
+  /* 背景氛围跟随主搭档主题色 --bot-hue，主操作按钮统一纯黑 */
+  --lib-hue: var(--bot-hue, var(--ink));
+  --lib-soft: color-mix(in srgb, var(--lib-hue) 12%, var(--base));
+  --lib-soft-strong: color-mix(in srgb, var(--lib-hue) 20%, var(--base));
+  --lib-btn-bg: #141414;
+  --lib-btn-fg: #ffffff;
+  --lib-mint: #169c78;
+  --lib-mint-soft: #e9f8f3;
+  --lib-amber: #b4690e;
+  --lib-amber-soft: #fef4e6;
+  --lib-card: var(--base);
+  --lib-card-border: color-mix(in srgb, var(--lib-hue) 12%, var(--line));
+  --lib-card-shadow: 0 6px 22px rgba(18, 20, 24, 0.045);
   min-width: 0;
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) min(31%, 310px) auto;
   grid-template-rows: auto auto minmax(0, 1fr);
-  padding: clamp(18px, 4vw, 54px) clamp(20px, 4vw, 68px) 0;
+  padding: clamp(18px, 4vw, 48px) clamp(20px, 4vw, 64px) 0;
   align-items: center;
-  gap: 18px 16px;
-  background: var(--base);
+  gap: 16px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--lib-hue) 11%, var(--base)) 0%, var(--base) 200px);
+}
+:root[data-theme="dark"] .library {
+  --lib-hue: var(--bot-hue, var(--ink));
+  --lib-soft: color-mix(in srgb, var(--lib-hue) 18%, var(--base));
+  --lib-soft-strong: color-mix(in srgb, var(--lib-hue) 26%, var(--base));
+  --lib-btn-bg: var(--ink);
+  --lib-btn-fg: var(--base);
+  --lib-mint: #45d1a6;
+  --lib-mint-soft: rgba(69, 209, 166, 0.15);
+  --lib-amber: #f5b041;
+  --lib-amber-soft: rgba(245, 176, 65, 0.15);
+  --lib-card: var(--chat-surface);
+  --lib-card-border: rgba(255, 255, 255, 0.09);
+  --lib-card-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--lib-hue) 12%, var(--base)) 0%, var(--base) 190px);
 }
 .lib-head {
   display: contents;
@@ -38,13 +66,19 @@
   grid-area: 1/3;
 }
 .lib-add {
-  background: var(--ink);
-  color: var(--base);
+  background: var(--lib-btn-bg);
+  color: var(--lib-btn-fg);
   padding: 0 18px;
   gap: 6px;
   border-radius: 24px;
-  height: 44px;
+  height: 42px;
   font-weight: 600;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+  transition: transform 0.16s ease, opacity 0.16s ease;
+}
+.lib-add:hover:not(:disabled) {
+  transform: translateY(-1px);
+  opacity: 0.88;
 }
 .lib-tools .icon,
 .lib-return.icon {
@@ -54,14 +88,18 @@
   grid-area: 1/2;
   min-width: 0;
   gap: 10px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--lib-card-border);
+  background: color-mix(in srgb, var(--lib-card) 88%, transparent);
   padding: 0 16px;
   border-radius: 28px;
-  min-height: 44px;
+  min-height: 42px;
   color: var(--mut);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.035);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
 .lib-search:focus-within {
-  border-color: var(--mut);
+  border-color: var(--lib-hue);
+  box-shadow: 0 0 0 3px var(--lib-soft);
 }
 .lib-search input {
   min-width: 0;
@@ -87,22 +125,24 @@
   color: var(--mut);
   padding: 0 16px;
   min-width: max-content;
-  border-radius: 22px;
-  min-height: 39px;
-  font-size: 1.02rem;
+  border-radius: 20px;
+  min-height: 36px;
+  font-size: 0.98rem;
+  transition: background 0.15s ease, color 0.15s ease;
 }
 .lib-views button {
   display: grid;
   place-items: center;
-  width: 39px;
+  width: 36px;
   padding: 0;
 }
-.lib-filters button[aria-pressed="true"],
 .lib-filters button:hover {
-  background: var(--hover);
+  background: var(--lib-soft);
   color: var(--ink);
 }
 .lib-filters button[aria-pressed="true"] {
+  background: var(--lib-soft);
+  color: var(--ink);
   font-weight: 650;
 }
 .lib-scroll {
@@ -111,14 +151,54 @@
   overflow: auto;
   grid-area: 3/1/4/-1;
   overscroll-behavior: contain;
-  padding-bottom: 20px;
+  padding: 4px 2px 24px;
 }
 .lib-scroll h2 {
-  font-size: 1.17rem;
-  margin: 8px 0 10px;
+  font-size: 1.08rem;
+  font-weight: 650;
+  margin: 0;
+  letter-spacing: -0.01em;
 }
 .lib-scroll section + section {
-  margin-top: 30px;
+  margin-top: 18px;
+}
+/* 账户文件与本页资料采用独立轻卡片，视觉清晰分层 */
+.lib-section {
+  background: var(--lib-card);
+  border: 1px solid var(--lib-card-border);
+  border-radius: 20px;
+  padding: 16px 18px;
+  box-shadow: var(--lib-card-shadow);
+}
+.lib-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+.lib-section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.lib-badge {
+  font-size: 0.78rem;
+  font-weight: 550;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--lib-soft);
+  color: var(--ink);
+  white-space: nowrap;
+}
+.lib-badge-local {
+  background: var(--lib-amber-soft);
+  color: var(--lib-amber);
+}
+:root[data-theme="dark"] .lib-badge-local {
+  color: var(--lib-amber);
 }
 .lib-up {
   gap: 6px;
@@ -139,12 +219,14 @@
   flex: 1;
   width: 100%;
   gap: 14px;
-  padding: 13px 10px;
+  padding: 11px 12px;
   border-radius: 14px;
+  transition: background 0.15s ease;
 }
 .lib-entry i {
-  border-radius: 12px;
-  box-shadow: inset 0 0 0 1px var(--line);
+  border-radius: 13px;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--lib-card-border);
   display: grid;
   place-items: center;
   flex: none;
@@ -155,10 +237,19 @@
   font-style: normal;
 }
 .lib-entry i:has(.lucide-file-text) {
-  color: #4383ec;
+  background: var(--lib-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lib-hue) 22%, transparent);
+  color: var(--lib-hue);
+}
+.lib-entry i:has(.lucide-image) {
+  background: var(--lib-mint-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lib-mint) 22%, transparent);
+  color: var(--lib-mint);
 }
 .lib-entry i:has(.lucide-bookmark) {
-  color: #e4821f;
+  background: var(--lib-amber-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lib-amber) 22%, transparent);
+  color: var(--lib-amber);
 }
 .lib-entry img {
   width: 100%;
@@ -187,8 +278,9 @@
   margin-top: 2px;
 }
 .lib-note {
-  margin: 22px 6px 12px;
+  margin: 14px 4px 6px;
   line-height: 1.6;
+  font-size: 0.86rem;
 }
 .lib-row {
   min-width: 0;
@@ -236,21 +328,131 @@
   display: grid;
   justify-items: center;
   align-content: center;
-  gap: 12px;
-  min-height: 180px;
+  text-align: center;
+  gap: 8px;
+  padding: 26px 18px;
+  min-height: 164px;
   color: var(--mut);
-  background: var(--paper);
-  border-radius: 18px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--lib-soft) 45%, var(--lib-card)), var(--paper));
+  border: 1.5px dashed color-mix(in srgb, var(--lib-hue) 24%, var(--lib-card-border));
+  border-radius: 16px;
+}
+.lib-empty-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  background: var(--lib-card);
+  color: var(--lib-hue);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06), inset 0 0 0 1px var(--lib-card-border);
+  margin-bottom: 2px;
+}
+.lib-empty b {
+  color: var(--ink);
+  font-size: 1rem;
+  font-weight: 600;
+}
+.lib-empty-desc {
+  font-size: 0.88rem;
+  color: var(--mut);
+  max-width: 280px;
+  line-height: 1.5;
 }
 .lib-empty button {
-  background: var(--ink);
-  color: var(--base);
-  padding: 10px 20px;
-  border-radius: 24px;
+  margin-top: 6px;
+  background: var(--lib-btn-bg);
+  color: var(--lib-btn-fg);
+  padding: 9px 22px;
+  border-radius: 22px;
+  font-weight: 600;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+.lib-empty button:hover:not(:disabled) {
+  opacity: 0.88;
+  transform: translateY(-1px);
+}
+/* 资料空间弹窗卡片化选项与说明区 */
+.library dialog {
+  border-radius: 22px;
+  box-shadow: 0 22px 60px rgba(18, 20, 26, 0.2), 0 0 0 1px var(--lib-card-border);
+}
+.library .dialog {
+  padding: 22px 22px 20px;
 }
 .library .dialog h2 {
   min-width: 0;
   overflow-wrap: anywhere;
+  font-size: 1.2rem;
+  font-weight: 650;
+}
+.lib-choices {
+  display: grid;
+  gap: 10px;
+}
+.lib-choice {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 13px 14px;
+  border-radius: 16px;
+  background: var(--paper);
+  border: 1px solid var(--lib-card-border);
+  text-align: start;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+.lib-choice:hover:not(:disabled) {
+  background: var(--lib-soft);
+  border-color: color-mix(in srgb, var(--lib-hue) 34%, transparent);
+  transform: translateY(-1px);
+}
+.lib-choice-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: var(--lib-soft);
+  color: var(--lib-hue);
+}
+.lib-choice-icon.folder {
+  background: var(--lib-amber-soft);
+  color: var(--lib-amber);
+}
+.lib-choice-text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.lib-choice-text strong {
+  font-size: 0.98rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+.lib-choice-text small {
+  font-size: 0.84rem;
+  color: var(--mut);
+}
+.lib-hint {
+  margin-top: 14px;
+  padding: 11px 13px;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--lib-soft) 45%, var(--paper));
+  border: 1px solid var(--lib-card-border);
+  color: var(--mut);
+  font-size: 0.84rem;
+  line-height: 1.6;
+}
+.library .dialog .form .primary {
+  background: var(--lib-btn-bg);
+  color: var(--lib-btn-fg);
+  border-radius: 14px;
+  min-height: 42px;
+  font-weight: 600;
 }
 .library .dialog img {
   display: block;
@@ -270,7 +472,7 @@
 }
 @media (hover: hover) {
   .lib-entry:hover {
-    background: var(--hover);
+    background: var(--lib-soft);
   }
 }
 @media (max-width: 740px) {
@@ -303,12 +505,21 @@
   .lib-add {
     color: var(--ink);
     background: transparent;
+    box-shadow: none;
     display: grid;
     place-items: center;
     width: 44px;
     height: 44px;
     padding: 0;
     border-radius: 50%;
+  }
+  .lib-add:hover:not(:disabled) {
+    transform: none;
+    box-shadow: none;
+  }
+  .lib-section {
+    padding: 14px 14px;
+    border-radius: 18px;
   }
   .lib-tools,
   .lib-return.icon {
@@ -345,7 +556,7 @@
     margin: 20px 0 0;
   }
   .lib-entry {
-    padding: 10px 0;
+    padding: 10px 6px;
     gap: 12px;
   }
   .lib-entry b {

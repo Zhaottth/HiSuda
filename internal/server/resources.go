@@ -75,7 +75,7 @@ func (c *customers) boxCommand(w http.ResponseWriter, r *http.Request, token []b
 		Bot     string `json:"bot_id"`
 		host.BoxAction
 	}
-	if !decodeLimit(w, r, &in, 16384, "version", "bot_id", "action", "box_id?", "generation?", "cpu_millicores?", "memory_mib?", "command?", "handle_id?", "cursor?", "rows?", "cols?", "input?", "path?", "version_id?", "sha256?", "task_id?") {
+	if !decodeLimit(w, r, &in, 16384, "version", "bot_id", "action", "box_id?", "generation?", "cpu_millicores?", "memory_mib?", "command?", "handle_id?", "cursor?", "rows?", "cols?", "input?", "cancel_after_ms?", "path?", "version_id?", "sha256?", "task_id?", "locale?") {
 		return
 	}
 	if in.Version != 1 || !uuid.MatchString(in.Bot) || !in.BoxAction.Valid() {
@@ -103,6 +103,7 @@ func (c *customers) boxCommand(w http.ResponseWriter, r *http.Request, token []b
 }
 
 type boxDispatch struct {
+	Refs                                          []host.BoxAction
 	Tenant, Resource, Effect, Operation, Provider string
 	Generation, Dispatch, Policy, Expires         int64
 	Request                                       host.BoxAction
@@ -111,7 +112,7 @@ type boxDispatch struct {
 
 func (e *boxEndpoint) send(ctx context.Context, job boxDispatch, data []byte) (host.BoxResponse, error) {
 	var result host.BoxResponse
-	body := host.BoxBody{Action: job.Request, Provider: job.Provider, Query: job.Query, Bytes: data}
+	body := host.BoxBody{Refs: job.Refs, Action: job.Request, Provider: job.Provider, Query: job.Query, Bytes: data}
 	p := host.Permit{Scope: host.Scope{Tenant: job.Tenant, Resource: job.Resource, Policy: job.Policy, Generation: job.Generation, Dispatch: job.Dispatch},
 		Effect: job.Effect, Operation: job.Operation, Issued: time.Now().Unix(), Expires: job.Expires, Boot: e.boot, BodyHash: body.Hash()}
 	if !p.ValidTarget() || !job.Request.Valid() || p.Expires <= p.Issued {
@@ -128,11 +129,38 @@ func (e *boxEndpoint) send(ctx context.Context, job boxDispatch, data []byte) (h
 	}
 	req.Host = host.NodeName
 	req.Header.Set("Content-Type", "application/json")
+	stdio := job.Request.Action == "stdio" && !job.Query
+	if stdio {
+		req.Header.Set("Connection", "Upgrade")
+		req.Header.Set("Upgrade", "hisuda-stdio")
+	}
 	resp, err := e.client.Do(req)
 	if err != nil {
 		return result, errors.New("host_unconfirmed")
 	}
 	defer resp.Body.Close()
+	if stdio {
+		pipe, ok := resp.Body.(io.ReadWriteCloser)
+		if !ok || resp.StatusCode != 101 {
+			return result, errors.New("stdio_unavailable")
+		}
+		digest, value, callErr := callStdio(ctx, job, pipe)
+		job.Query = true
+		// 关闭管道后只查原键，收到进程退出证据才释放占用。
+		for ctx.Err() == nil {
+			proof, err := e.send(ctx, job, nil)
+			if err == nil && proof.Result.Reason == "stdio_closed" {
+				if callErr != nil {
+					return proof, nil
+				}
+				proof.Outcome = "succeeded"
+				proof.Result = host.BoxResult{SHA: digest, Class: value}
+				return proof, nil
+			}
+			time.Sleep(60 * time.Millisecond)
+		}
+		return result, ctx.Err()
+	}
 	raw, err = io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil || resp.StatusCode != 200 || json.Unmarshal(raw, &result) != nil || result.Effect != job.Effect || result.Operation != job.Operation ||
 		result.Outcome != "succeeded" && result.Outcome != "failed" {
@@ -153,6 +181,22 @@ func (c *customers) runBox(ctx context.Context, job boxDispatch, worker any) err
 	var res host.BoxResponse
 	rejectFile := func(reason string) {
 		res = host.BoxResponse{Outcome: "failed", Provider: job.Provider, Result: host.BoxResult{Reason: reason}}
+	}
+	// 停旧箱前逐项核对共享卷。缺块不触发替换，也不从旧盘反向补写。
+	if !job.Query && (job.Request.Checkpoint() || job.Request.Replace()) {
+		for _, ref := range job.Refs {
+			if !ref.Valid() || ref.Action != "mount" || !c.checkBoxBlock(deadline, ref) {
+				rejectFile("source_unavailable")
+				break
+			}
+		}
+	}
+	if job.Request.Script() && !job.Query {
+		data, err = c.skillScript(deadline, job, worker)
+		if err != nil {
+			rejectFile("script_unavailable")
+			err = nil
+		}
 	}
 	if job.Request.Action == "mount" && !job.Query {
 		// 此时尚未送出 Host 请求，源版本不可用不应锁死回收。

@@ -50,7 +50,7 @@ if [[ ${1:-} == rollback ]]; then
   echo "DDL rejected, no schema or applied version"
   exit 0
 fi
-if [[ ${1:-} =~ ^history(3[0-9]|4[0-9]|50|51|52|53|54|55|56|57|58|59|61|62|63|64|65|66|67|68|69|70|71)$ ]]; then
+if [[ ${1:-} =~ ^history(3[0-9]|4[0-9]|50|51|52|53|54|55|56|57|58|59|61|62|63|64|65|66|67|68|69|70|71|72|73|74|77|87|95)$ ]]; then
   # 对旧库写真实回执，旧清单必须逐字一致。
   mkdir -p "$dir/base/migrations"
   git archive bc13c37 go.mod go.sum cmd internal tests/live deploy/dev.toml | tar -C "$dir/base" -xf -
@@ -258,6 +258,36 @@ if [[ ${1:-} =~ ^history(3[0-9]|4[0-9]|50|51|52|53|54|55|56|57|58|59|61|62|63|64
     expected=30354f95d967ca0abd4d97701bb9e49c8c5c0ab4c06ef5d04ceea542951de9b4
     cp migrations/00071_group_task_prior.sql "$dir/base/migrations/"
   fi
+  if (( ${1#history} >= 72 )); then
+    previous=72
+    expected=190c1220d4be2c762af50cdf80d1630483e7835422951dd1ee6945b74a7d77e6
+    cp migrations/00072_group_identity_and_management.sql "$dir/base/migrations/"
+  fi
+  if (( ${1#history} >= 73 )); then
+    previous=73
+    expected=b47d6c344e53fe470e9a1045e575f492eded96ab839b280010ac5c8495f7ad09
+    cp migrations/00073_skills.sql "$dir/base/migrations/"
+  fi
+  if (( ${1#history} >= 74 )); then
+    previous=74
+    expected=3ee184d7a99869d9729b1e9ba496b17193ca4d0f07b79d11c07b2493f2b033c8
+    cp migrations/00074_skills.sql "$dir/base/migrations/"
+  fi
+  if (( ${1#history} >= 77 )); then
+    previous=77
+    expected=16fc79fd407a8d8e35b4fbb15dc58335d17bfaf71a50ee38af2cd20c7803667f
+    cp migrations/0007{5,6,7}_*.sql "$dir/base/migrations/"
+  fi
+  if (( 10#${1#history} >= 87 )); then
+    previous=87
+    expected=30083425f7038452de64d40cf8e34b3ca20a1b28fc7688a7f7e1b0448261f76c
+    cp migrations/000{78,79,8[0-7]}_*.sql "$dir/base/migrations/"
+  fi
+  if (( 10#${1#history} >= 95 )); then
+    previous=95
+    expected=8edd66b7377ce1628e73bb6547a93dde0adc1794cf59e9d3df5a8eaa63e56418
+    cp migrations/000{88,89,9[0-5]}_*.sql "$dir/base/migrations/"
+  fi
   awk -v v="$previous" '!/^[[:space:]]*\{"[0-9][0-9][0-9][0-9][0-9]_/ || substr($1,3,5)+0<=v' migrations/migrate.go >"$dir/base/migrations/migrate.go"
   (cd "$dir/base"
    echo "$expected  migrations/migrate.go" | sha256sum -c -
@@ -353,7 +383,7 @@ fi
 if "$dir/hisuda" chat --config deploy/dev.toml --resume </dev/null 2>"$dir/nothing"; then exit 1; fi
 grep -qx nothing_pending "$dir/nothing"
 if [[ ${1:-} == live ]]; then
-  [[ $2 =~ ^T(07\.0[234]|08\.02|09\.0[1234]|10\.01|12\.02|13\.01)$ ]]
+  [[ $2 =~ ^T(07\.0[234]|08\.0[23]|09\.0[1234]|10\.01|12\.02|13\.01)$ ]]
   # Only the selected test process receives the credential via the parent pipe.
   (IFS= read -r key
    export HISUDA_OPENAI_TEST_KEY=${key%$(printf "\\r")} HISUDA_LIVE="$2"

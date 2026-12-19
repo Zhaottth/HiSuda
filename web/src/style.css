@@ -20,6 +20,23 @@
   --chat-chrome: var(--chat-surface);
   --chat-edge: #1826410b;
   --accent-ink: #303030;
+  --on-brand: #ffffff;
+  --accent: #2563eb;
+  --success: #16a34a;
+  --danger: #c62828;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 22px;
+  --radius-pill: 999px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-md: 15px;
+  --text-lg: 17px;
+  --shadow-sm: 0 1px 4px rgb(15 23 42 / 0.06);
+  --shadow-md: 0 8px 28px rgb(15 23 42 / 0.12);
+  --shadow-lg: 0 18px 56px rgb(15 23 42 / 0.22);
   color: var(--ink);
   background: var(--base);
 }
@@ -43,6 +60,13 @@
   --chat-surface: #1e222b;
   --chat-edge: rgb(255 255 255 / 0.07);
   --accent-ink: #354159;
+  --on-brand: #0f172a;
+  --accent: #60a5fa;
+  --success: #22c55e;
+  --danger: #f87171;
+  --shadow-sm: 0 1px 4px rgb(0 0 0 / 0.28);
+  --shadow-md: 0 10px 30px rgb(0 0 0 / 0.42);
+  --shadow-lg: 0 22px 64px rgb(0 0 0 / 0.56);
 }
 * {
   box-sizing: border-box;
@@ -2803,4 +2827,37 @@ dialog:has(.edit-look) {
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
+}
+
+/* Cloud computer topbar entry & active indicator */
+.head-computer {
+  position: relative;
+}
+.head-computer[aria-pressed="true"] {
+  background: var(--hover);
+  color: var(--ink);
+}
+.head-computer .computer-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--success);
+  box-shadow: 0 0 0 2px var(--chat-chrome);
+}
+@media (max-width: 740px) {
+  .threadhead .headtools {
+    gap: 2px;
+  }
+  .threadhead .headtools .icon,
+  .threadhead .back {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .head-computer .computer-dot {
+    top: 8px;
+    right: 8px;
+  }
 }

@@ -11,6 +11,14 @@ import (
 
 // 受控开发端只报告能力。登记本身不授予观看、输入或系统权限。
 func (c *customers) devices(w http.ResponseWriter, r *http.Request, token []byte, parts []string) {
+	if len(parts) == 2 && uuid.MatchString(parts[0]) && parts[1] == "demo" {
+		c.demo(w, r, token, parts[0])
+		return
+	}
+	if len(parts) == 2 && uuid.MatchString(parts[0]) && parts[1] == "desktop" {
+		c.desktop(w, r, token, parts[0])
+		return
+	}
 	var data json.RawMessage
 	if r.Method == "GET" && len(parts) == 0 {
 		if err := c.db.QueryRow(r.Context(), "select app.customer_devices($1)", token).Scan(&data); err != nil {

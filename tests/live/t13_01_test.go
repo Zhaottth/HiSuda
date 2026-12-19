@@ -1,11 +1,13 @@
 package live
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,11 +23,32 @@ func historyAccess(t *testing.T, bot string, on bool) {
 	fixture(t, "update app.grants set revision=revision+1,actions="+actions+" where constraints->>'bot'='"+bot+"'")
 }
 
+// 本卡线上验证只允许四轮私聊和一次压缩。失败和未知也占用次数。
+type windowLive struct {
+	providers.OpenAI
+	sent atomic.Int32
+}
+
+func (m *windowLive) Complete(ctx context.Context, r *runtime.ModelRequest) (runtime.ModelReply, error) {
+	if m.sent.Add(1) > 5 {
+		return runtime.ModelReply{}, fmt.Errorf("window test budget exhausted")
+	}
+	return m.OpenAI.Complete(ctx, r)
+}
+
+func (*windowLive) Stream(context.Context, *runtime.ModelRequest, func(runtime.ModelDelta) error) (runtime.ModelEnd, error) {
+	return runtime.ModelEnd{}, fmt.Errorf("window test disallows streaming")
+}
+
 func TestT1301(t *testing.T) {
 	if os.Getenv("HISUDA_TEST_DIR") == "" {
 		t.Skip("requires tests/pg.sh")
 	}
 	live := os.Getenv("HISUDA_LIVE") == "T13.01"
+	local := os.Getenv("HISUDA_TEST_T1301_QWEN")
+	if local != "" && (local != "loopback" || os.Getenv("HISUDA_LIVE") != "") {
+		t.Fatal("invalid local test mode")
+	}
 	var model runtime.ModelInterface = controlledDM{reply: func(s runtime.ModelSpec) runtime.ModelReply {
 		if s.OutputMode == "context.compact" {
 			return runtime.ModelReply{FinishReason: "stop", Text: `{"summary":"Synthetic bilingual exchanges. Answer 42."}`}
@@ -33,7 +56,9 @@ func TestT1301(t *testing.T) {
 		return workReply(s)
 	}}
 	if live {
-		model = providers.OpenAI{}
+		model = &windowLive{}
+	} else if local != "" {
+		model = localQwen(t)
 	}
 	c := dmClient(t, model, "publish_complete")
 	path, bot := dmSetup(t, c)
@@ -67,6 +92,20 @@ func TestT1301(t *testing.T) {
 	if fixture(t, "select count(*) from app.messages where body like 'Sample %' and room_id=(select default_dm_id from app.bots where id='"+bot+"')") != "4" {
 		t.Fatal("lost original")
 	}
+	if local != "" && fixture(t, "select count(distinct receipt->>'provider') from run.effects where receipt->>'provider' like 'fixture-qwen-%' and receipt#>>'{usage,CacheKnown}'='true'"+scope) != "5" {
+		t.Fatal("missing five distinct local model receipts with cache measurements")
+	}
+	if local != "" || live {
+		count := fixture(t, `select count(distinct f.receipt->>'provider') from run.effects f
+ join app.reservations h on h.effect_id=f.id join app.usage u on u.effect_id=f.id
+ join app.usage_revisions v on v.usage_id=u.id and v.revision=u.current_revision
+ where f.receipt#>>'{usage,CacheKnown}'='true' and v.measurement=f.receipt->'usage'
+ and v.source_receipt_ref=f.receipt->>'provider' and h.state='settled'
+ and h.consumed_amount=8*(v.measurement->>'Input')::bigint+40*(v.measurement->>'Output')::bigint`+scope)
+		if count != "5" {
+			t.Fatal("receipt and development ledger mismatch", count)
+		}
+	}
 }
 
 func TestWindowReentry(t *testing.T) {
@@ -74,8 +113,17 @@ func TestWindowReentry(t *testing.T) {
 		t.Skip("requires dedicated PG")
 	}
 	const old = "Write to /old in Chinese, include the checked product and its factors."
-	const change = "改用英文，写到 /new，保留算式与结果。"
-	const goal = workQuestion + " " + old
+	change := "改用英文，写到 /new，保留算式与结果。"
+	goal := workQuestion + " " + old
+	mode := os.Getenv("HISUDA_TEST_T1301_QWEN")
+	local := mode == "loopback" || mode == "archives" || mode == "correction"
+	if !local && mode != "" {
+		t.Fatal("invalid local mode")
+	}
+	if local {
+		goal = "17×25=? 中文 /old"
+		change = "改用英语 /new，保留算式"
+	}
 	p := &computation{}
 	var resumed = make(chan string, 1)
 	model := controlledDM{reply: func(s runtime.ModelSpec) runtime.ModelReply {
@@ -102,7 +150,17 @@ func TestWindowReentry(t *testing.T) {
 	email, pass := random()[:24]+"@example.invalid", random()
 	var path, bot, accountKey string
 	t.Run("before_restart", func(t *testing.T) {
-		c := dmClient(t, model, "publish_complete", func(d *runtime.Database) { d.AsyncMultiply = p.start })
+		var foreground runtime.ModelInterface = model
+		if local {
+			if os.Getenv("HISUDA_LIVE") != "" {
+				t.Fatal("conflicting live modes")
+			}
+			q := localQwen(t)
+			q.prepare = model.reply
+			q.reentryMode = mode
+			foreground = q
+		}
+		c := dmClient(t, foreground, "publish_complete", func(d *runtime.Database) { d.AsyncMultiply = p.start })
 		accountKey = os.Getenv(runtime.DevKey)
 		c.register(t, email, pass)
 		b := c.create(t, random()).Bot
@@ -111,14 +169,36 @@ func TestWindowReentry(t *testing.T) {
 		grantDM(t, bot)
 		allowWork(t, bot, goal)
 		fixture(t, fmt.Sprintf(`update app.grants set actions=actions||array['dm.history','task.approve','task.plan'],constraints=constraints||'{"approval_seconds":120,"proofs":{"source":{"kind":"input","title":"核对原始算式"},"compute":{"kind":"tool","title":"计算并核对乘积"},"send":{"kind":"delivery","title":"发送计算结果","updated_title":"按新要求发送结果"},"extra":{"kind":"check","title":"补充检查"}}}',revision=revision+1 where constraints->>'bot'='%s'`, bot))
+		if local {
+			// 仅本次专库新建身份，首条消息前一次性限定半小时，运行中不续期。
+			fixture(t, "update app.grants set expires_at=clock_timestamp()+interval '30 minutes',constraints=constraints||'{\"approval_seconds\":1800}',revision=revision+1 where constraints->>'bot'='"+bot+"'")
+		}
 		postText(t, c, path, goal)
 		waitValue(t, "select wait_spec->>'reason' from run.tasks", "approval")
+		wantSource := "/1"
 		for i := 0; i <= 200; i++ {
 			text := fmt.Sprintf("noise %d %s", i, strings.Repeat("今日天气不错。", 5))
+			if mode == "loopback" || mode == "correction" {
+				text = fmt.Sprintf("noise %d. Only call SendMessage with body OK.", i)
+			} else if mode == "archives" {
+				text = fmt.Sprintf("noise %d. Sunny.", i)
+			}
 			if i == 98 {
 				text = change
 			}
 			m := postText(t, c, path, text)
+			if local {
+				waitLocalMessage(t, m.ID, i)
+				// 先验来源，任何误认或漏记都不得继续批准。
+				got := fixture(t, "select coalesce(constraints->-1->>'source','')||'/'||(checkpoint->>'constraint_revision') from run.tasks where kind='work'")
+				if i == 98 {
+					wantSource = m.ID + "/2"
+				}
+				if got != wantSource {
+					t.Fatal("unexpected amendment at", i, "current", m.ID, "last source and revision", got)
+				}
+				continue
+			}
 			waitValue(t, "select count(*) from app.messages where reply_to_id='"+m.ID+"'", "1")
 		}
 	})
@@ -127,6 +207,9 @@ func TestWindowReentry(t *testing.T) {
 	}
 	version := fixture(t, "select frozen_prefix->>'version' from run.sessions where bot_id='"+bot+"'")
 	t.Log("closed sections", version)
+	if local {
+		checkLocalReentry(t, version, mode)
+	}
 	if version == "" || version == "1" || fixture(t, "select count(*) from run.history_entries where entry_kind='user_input'") != "202" {
 		t.Fatal("insufficient archive")
 	}
@@ -138,8 +221,14 @@ func TestWindowReentry(t *testing.T) {
 	waitValue(t, "select state from run.tasks", "succeeded")
 	select {
 	case msg := <-resumed:
-		if !strings.Contains(msg, change) || strings.Contains(msg, "noise") || p.starts.Load() != 1 {
-			t.Fatal("wrong requirements")
+		if !strings.Contains(msg, change) {
+			t.Error("missing amended language or path")
+		}
+		if strings.Contains(msg, "noise") {
+			t.Error("unrelated chat reached resumed task")
+		}
+		if p.starts.Load() != 1 {
+			t.Error("unexpected compute count", p.starts.Load())
 		}
 	default:
 		t.Fatal("missing recovery")

@@ -293,12 +293,15 @@ func (s *historyStore) startModel(ctx context.Context, req *ModelRequest) (attem
 		start = nil
 	} // maintenance is not adoption of the new input
 	err = s.transition(ctx, &x, "dispatching", nil, start)
+	req.dispatched = err == nil && x.generation > 0
 	return x, err
 }
 
 // Optional closed exchanges are authorized separately from the current input.
 type dmManifest struct {
 	child           *childInput
+	Computer        bool
+	SkydiveArmed    bool `json:"skydive_armed"`
 	Decision        bool
 	Silent          bool
 	Candidates      []string

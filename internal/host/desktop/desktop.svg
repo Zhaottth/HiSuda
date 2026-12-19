@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+  <defs>
+    <linearGradient id="dawn" x2="0" y2="1">
+      <stop stop-color="#172e51"/>
+      <stop offset=".52" stop-color="#468795"/>
+      <stop offset=".8" stop-color="#add7c7"/>
+      <stop offset="1" stop-color="#cde1d6"/>
+    </linearGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#dawn)"/>
+  <circle cx="1394" cy="388" r="144" fill="#cce9db" opacity=".09"/>
+  <circle cx="1394" cy="388" r="110" fill="#f5f4dc"/>
+  <path fill="#bbd8c9" opacity=".4" d="M970 491h628c-26-10-68-13-121-10-91-55-161 18-287-12-82-19-166 5-220 22Z"/>
+  <path fill="#488493" d="M0 653Q259 370 462 480T865 608Q1043 569 1190 630T1527 591L1920 402V1080H0Z"/>
+  <path fill="#346478" d="M0 422C265 414 583 764 928 732S1514 516 1920 671V1080H0Z"/>
+  <path fill="#21485f" d="M0 677Q195 584 507 716T1114 789C1470 710 1560 475 1920 452V1080H0Z"/>
+  <path fill="#17394e" d="M0 668C362 685 570 997 1117 891S1561 699 1920 731V1080H0Z"/>
+  <path fill="#10293e" d="M0 741C235 928 779 923 1153 945S1684 879 1920 773V1080H0Z"/>
+  <g fill="#fff" opacity=".7">
+    <circle cx="372" cy="224" r="3"/><circle cx="943" cy="181" r="2"/>
+    <circle cx="1212" cy="293" r="2"/><circle cx="1571" cy="139" r="3"/>
+    <circle cx="589" cy="94" r="2"/><circle cx="684" cy="319" r="2"/>
+  </g>
+</svg>

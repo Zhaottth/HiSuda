@@ -48,7 +48,7 @@ async function request(
   return response;
 }
 
-async function json<T>(
+export async function json<T>(
   path: string,
   signal: AbortSignal,
   data?: object,
@@ -56,7 +56,8 @@ async function json<T>(
   method = "POST",
   headers: Record<string, string> = {},
 ): Promise<T> {
-  const bounded = AbortSignal.any([signal, AbortSignal.timeout(12000)]);
+  const visual = path.endsWith("/demo") || path.startsWith("/skydive/sessions/");
+  const bounded = AbortSignal.any([signal, AbortSignal.timeout(visual ? 85000 : 12000)]);
   const response = data
     ? await request(
         path,

@@ -11,6 +11,7 @@ import (
 
 // 工作会话没有 Main 历史和发布工具。输入只来自本次领取核准的原文。
 type childInput struct {
+	computer                    bool
 	assignment                  string
 	outputLimit                 int
 	replaces                    string
@@ -149,6 +150,21 @@ func (d *DMs) ProcessChildWithReader(ctx context.Context, reader ChildReader) er
 	a.store, a.sessionID, a.inputKey = s, session, source
 	a.dm = &dmManifest{child: in}
 	a.toolsEnabled = false
+	if in.computer {
+		if d.computer == nil || d.computerModel == nil || in.read || in.part != 0 {
+			return errComputer
+		}
+		w, e := d.computer(ctx, s.run, s.worker, s.generation)
+		if e != nil {
+			return e
+		}
+		defer w.Close()
+		in.steer = false
+		a.computer = &computerTurn{worker: w}
+		a.model = d.computerModel
+		_, err = a.RunVisualTurn(ctx, ModelSpec{Purpose: "work"})
+		return err
+	}
 	_, err = a.RunAgent(ctx, source, TurnContext{}, nil)
 	return err
 }
@@ -168,6 +184,8 @@ func (s *historyStore) readChild(ctx context.Context, page, capture ChildReader)
 	var command, evidence string
 	var auth struct {
 		ID, Kind, Target string
+		Evidence         string
+		Package          json.RawMessage
 		Until            time.Time
 	}
 	if err := s.pool.QueryRow(ctx, query, s.run, s.worker, s.generation, nil, nil).Scan(&command); err != nil {
@@ -182,6 +200,45 @@ func (s *historyStore) readChild(ctx context.Context, page, capture ChildReader)
 	}
 	ctx, cancel := context.WithDeadline(ctx, auth.Until)
 	defer cancel()
+	// 内置/说明类技能在原来源事务中完成，不再向网络或 Host 重发。
+	if auth.Kind == "mcp" && auth.Evidence != "" {
+		var proof struct {
+			Untrusted struct{ Effect, URL, Result, SHA256, License string }
+		}
+		if !current(ctx) || len(auth.Evidence) > 12320 || json.Unmarshal([]byte(auth.Evidence), &proof) != nil ||
+			proof.Untrusted.Effect != auth.ID || proof.Untrusted.URL != auth.Target || proof.Untrusted.License != "authorized_remote" ||
+			digest(proof.Untrusted.Result) != proof.Untrusted.SHA256 {
+			return "", errors.New("invalid_remote_receipt")
+		}
+		return auth.Evidence, nil
+	}
+	if auth.Kind == "skill" {
+		// 包版本由原工作事务签发。共享卷缺块时不把派生缓存交给模型。
+		if len(auth.Package) > 0 {
+			if page == nil || !current(ctx) {
+				return "", errors.New("skill_source_unavailable")
+			}
+			if _, err := page(ctx, "skill", string(auth.Package), auth.ID, auth.Until, current); err != nil {
+				return "", err
+			}
+		}
+		var proof struct {
+			Untrusted struct {
+				Effect, URL, SHA256 string
+				Result              struct{ Pin, Hash, Body, Path, Resource string }
+			}
+		}
+		if len(auth.Evidence) > 12288 || json.Unmarshal([]byte(auth.Evidence), &proof) != nil || !current(ctx) {
+			return "", errors.New("invalid_skill_receipt")
+		}
+		p := proof.Untrusted
+		result := p.Result
+		if p.Effect != auth.ID || p.URL != auth.Target || result.Pin != auth.Target || len(result.Hash) != 64 ||
+			result.Hash != p.SHA256 || result.Body == "" || (result.Path == "") != (result.Resource == "") {
+			return "", errors.New("invalid_skill_binding")
+		}
+		return auth.Evidence, nil
+	}
 	read := page
 	if auth.Kind == "screenshot" {
 		read = capture
@@ -189,7 +246,22 @@ func (s *historyStore) readChild(ctx context.Context, page, capture ChildReader)
 	if read == nil || !current(ctx) {
 		return "", errors.New("source_not_available")
 	}
-	proof, err := read(ctx, auth.Kind, auth.Target, auth.ID, auth.Until, current)
+	// 注册在原工作领取内，许可只包含本次数据库签发的来源和 Effect。
+	var proof json.RawMessage
+	var err error
+	if auth.Kind == "mcp" || auth.Kind == "mcp_write" {
+		spec, ok := WorkSpec("work", auth.Kind)
+		if !ok {
+			return "", errors.New("remote_denied")
+		}
+		tool := registeredTool{spec: spec, handle: func(ctx context.Context, p toolPermit) ToolOutcome {
+			proof, err = read(ctx, p.spec.Name, auth.Target, p.CallID, auth.Until, current)
+			return ToolOutcome{Executed: err == nil}
+		}}
+		tool.handle(ctx, toolPermit{spec: spec, ToolCallContext: ToolCallContext{RunID: s.run, CallID: auth.ID, Version: spec.Version}})
+	} else {
+		proof, err = read(ctx, auth.Kind, auth.Target, auth.ID, auth.Until, current)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -228,6 +300,7 @@ func (s *historyStore) loadChild(ctx context.Context, source string, revision in
 		return nil, errors.New("child_context_digest")
 	}
 	var brief struct {
+		Computer    bool
 		Assignment  string
 		OutputLimit int
 		Part        int
@@ -239,7 +312,7 @@ func (s *historyStore) loadChild(ctx context.Context, source string, revision in
 		return nil, errors.New("invalid_child_brief")
 	}
 
-	return &childInput{source: source, ref: header.Ref, assignment: brief.Assignment, outputLimit: brief.OutputLimit, text: buf.String(), part: brief.Part, delivery: brief.Delivery, replaces: brief.Replaces, revision: revision, read: brief.Read}, nil
+	return &childInput{computer: brief.Computer, source: source, ref: header.Ref, assignment: brief.Assignment, outputLimit: brief.OutputLimit, text: buf.String(), part: brief.Part, delivery: brief.Delivery, replaces: brief.Replaces, revision: revision, read: brief.Read}, nil
 }
 
 // 只从持久修订取得水位。旧答留作历史，重新读取原会话获准的新版本。
@@ -285,6 +358,7 @@ func (d *DMs) InspectChild(ctx context.Context) error {
 	defer cancel()
 	req := newRequest(spec.RequestID, spec.RunID, nil, nil)
 	req.spec = spec
+	req.dispatched = true // app.start_inspection already reserved and started this Effect.
 	reply, err := d.model.Complete(scope, req)
 	proof := map[string]any{"schema_version": 1, "request": spec.RequestID, "usage": Usage{State: "unknown"}}
 	var decision *string

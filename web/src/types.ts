@@ -102,6 +102,10 @@ export type TaskProgress = {
   visible_seq: number;
   progress_cursor: string;
   task_state: string;
+  computer_steps?: string[];
+  computer_fenced?: boolean;
+  computer_budget?: boolean;
+  computer_review?: string;
   adjusted: boolean;
   paused: boolean;
   pause_revision?: number;

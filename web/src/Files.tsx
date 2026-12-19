@@ -206,8 +206,11 @@ export function StoredFiles({signal, bots, term}: {signal: AbortSignal; bots: Bo
   const rows = list.files.filter(f => f.name.toLowerCase().includes(term));
   return <section className="stored-files" aria-label="账户文件">
     <div className="file-head">
-      <h2>账户文件</h2>
-      {list.write && <button disabled={busy} onClick={() => picker.current?.click()}><CloudUpload size={18}/>上传文件</button>}
+      <div className="file-head-title">
+        <h2>账户文件</h2>
+        <span className="lib-badge">云端版本</span>
+      </div>
+      {list.write && <button disabled={busy} onClick={() => picker.current?.click()}><CloudUpload size={16}/>上传文件</button>}
     </div>
     <input hidden type="file" ref={picker} accept=".txt,.md,.csv,.png,.jpg,.jpeg" onChange={e => void add(e.currentTarget)}/>
     {notice && <p role="status">{!busy && <Check size={15}/>} {notice}</p>}
@@ -216,7 +219,11 @@ export function StoredFiles({signal, bots, term}: {signal: AbortSignal; bots: Bo
     {rows.map(row => <button key={row.version_id} disabled={busy} className="lib-entry" onClick={() => { select(row); report(""); warn(""); }}>
       <i>{row.media_type === "text/plain" ? <FileText size={21}/> : <Image size={21}/>}</i>
       <span className="file-name"><strong dir="auto">{row.name}</strong>
-        <small>版本 {row.version} · {size(row.bytes)}{row.current_version ? "" : " · 历史或冲突副本"}{row.room_id ? " · 已分享" : ""}</small>
+        <small>
+          版本 {row.version} · {size(row.bytes)}
+          {row.current_version ? "" : " · 历史或冲突副本"}
+          {row.room_id && <span className="file-shared-pill">已分享</span>}
+        </small>
       </span>
       <ChevronRight size={17}/>
     </button>)}

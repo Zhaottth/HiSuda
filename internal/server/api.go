@@ -233,7 +233,9 @@ func Serve(ctx context.Context, cfg runtime.DevConfig, model runtime.ModelInterf
 		w.Header().Set("X-Request-ID", nonce())
 		cursor := strings.HasSuffix(r.URL.Path, "/events") && strings.HasPrefix(r.URL.RawQuery, "last_event_id=") && !strings.Contains(r.URL.RawQuery, "&")
 		market := r.Method == "GET" && r.URL.Path == "/api/catalog/plans" && planMarket.MatchString(r.URL.RawQuery)
-		if r.Host != "localhost:8000" || r.URL.RawQuery != "" && !cursor && !market || r.TLS == nil {
+		// 只为已注册的应用回调放行精确查询串。其他 API 保持原限制。
+		customer, _ := handler.(*customers)
+		if r.Host != "localhost:8000" || r.URL.RawQuery != "" && !cursor && !market && !customer.appRedirect(r, nil) || r.TLS == nil {
 			reject(w, 403, "origin_rejected")
 			return
 		}
@@ -242,7 +244,7 @@ func Serve(ctx context.Context, cfg runtime.DevConfig, model runtime.ModelInterf
 			if name == "" {
 				name = "index.html"
 			}
-			w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+			w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			http.ServeFileFS(w, r, assets.FS(), name)
 			return
