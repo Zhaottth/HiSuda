@@ -98,14 +98,16 @@
   animation: task-pulse 1.6s ease-in-out infinite;
 }
 
-/* Layer 2: 干净白底圆角卡片本体 */
+/* Layer 2: 轻科技毛玻璃圆角卡片本体 */
 .task-card {
   margin-top: 6px;
-  padding: 12px 16px;
-  border-radius: var(--radius-md, 12px);
-  border: 1px solid var(--line);
-  background: var(--chat-surface);
-  box-shadow: none;
+  padding: 13px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--glass-edge);
+  background: var(--glass-bg-strong);
+  backdrop-filter: var(--glass-blur-sm);
+  -webkit-backdrop-filter: var(--glass-blur-sm);
+  box-shadow: var(--glass-highlight), var(--shadow-sm);
 }
 
 .task-steps {
@@ -162,8 +164,8 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--ink);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 14%, transparent);
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
   animation: task-pulse 1.6s ease-in-out infinite;
 }
 
@@ -316,10 +318,13 @@
 
 .task-approval-bar {
   margin-top: 8px;
-  padding: 8px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  background: var(--chat-surface);
+  padding: 9px 13px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--glass-edge);
+  background: var(--glass-bg-strong);
+  backdrop-filter: var(--glass-blur-sm);
+  -webkit-backdrop-filter: var(--glass-blur-sm);
+  box-shadow: var(--glass-highlight), var(--shadow-sm);
 }
 
 .task-inline-actions {
@@ -331,8 +336,8 @@
 }
 
 .task-link-btn {
-  padding: 4px 8px;
-  border-radius: 7px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
   font-size: 12.5px;
   color: var(--mut);
 }
@@ -340,19 +345,21 @@
 .task-link-btn:hover:not(:disabled) {
   background: var(--hover);
   color: var(--ink);
-  filter: none;
 }
 
 .task-pill-btn {
-  padding: 4px 11px;
-  border-radius: 8px;
+  padding: 5px 12px;
+  border-radius: var(--radius-pill);
   font-size: 12.5px;
-  font-weight: 500;
+  font-weight: 550;
 }
 
 .task-pill-primary {
-  background: var(--ink);
-  color: var(--base);
+  background: var(--brand);
+  color: var(--on-brand);
+}
+.task-pill-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--brand) 86%, var(--accent));
 }
 
 .task-status-note {

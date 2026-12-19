@@ -1,38 +1,38 @@
 :root {
-  --desk-bg: var(--chat-surface, #ffffff);
-  --desk-chrome: var(--chat-chrome, #ffffff);
-  --desk-canvas: var(--chat-canvas, #fafafa);
-  --desk-border: var(--line, #e4e4e4);
-  --desk-ink: var(--ink, #242424);
-  --desk-mut: var(--mut, #626262);
-  --desk-btn-bg: var(--hover, #f0f0f0);
-  --desk-btn-hover: var(--highlight, #e4e4e4);
-  --desk-accent: #2563eb;
-  --desk-accent-soft: rgb(37 99 235 / 0.14);
+  --desk-bg: var(--glass-bg-strong);
+  --desk-chrome: var(--chat-chrome);
+  --desk-canvas: var(--chat-canvas);
+  --desk-border: var(--glass-edge);
+  --desk-ink: var(--ink);
+  --desk-mut: var(--mut);
+  --desk-btn-bg: var(--glass-bg);
+  --desk-btn-hover: var(--hover);
+  --desk-accent: var(--accent);
+  --desk-accent-soft: var(--accent-soft);
   --desk-human-accent: #0f766e;
-  --desk-danger: #c62828;
-  --desk-danger-bg: rgb(198 40 40 / 0.1);
-  --desk-screen-bg: #11151d;
-  --desk-pill-bg: rgb(20 24 33 / 0.78);
+  --desk-danger: var(--danger);
+  --desk-danger-bg: rgb(220 38 38 / 0.11);
+  --desk-screen-bg: #0f141e;
+  --desk-pill-bg: rgb(18 24 36 / 0.80);
   --desk-pill-ink: #f8fafc;
 }
 
 :root[data-theme="dark"] {
-  --desk-bg: var(--chat-surface, #1e222b);
-  --desk-chrome: var(--chat-chrome, #12151a);
-  --desk-canvas: var(--chat-canvas, #161920);
-  --desk-border: var(--line, rgb(255 255 255 / 0.08));
-  --desk-ink: var(--ink, #f1f5f9);
-  --desk-mut: var(--mut, #94a3b8);
-  --desk-btn-bg: var(--hover, #252a36);
-  --desk-btn-hover: #303747;
-  --desk-accent: #60a5fa;
-  --desk-accent-soft: rgb(96 165 250 / 0.18);
+  --desk-bg: var(--glass-bg-strong);
+  --desk-chrome: var(--chat-chrome);
+  --desk-canvas: var(--chat-canvas);
+  --desk-border: var(--glass-edge);
+  --desk-ink: var(--ink);
+  --desk-mut: var(--mut);
+  --desk-btn-bg: var(--glass-bg);
+  --desk-btn-hover: var(--hover);
+  --desk-accent: var(--accent);
+  --desk-accent-soft: var(--accent-soft);
   --desk-human-accent: #2dd4bf;
-  --desk-danger: #f87171;
-  --desk-danger-bg: rgb(248 113 113 / 0.14);
-  --desk-screen-bg: #0c0f15;
-  --desk-pill-bg: rgb(15 19 28 / 0.82);
+  --desk-danger: var(--danger);
+  --desk-danger-bg: rgb(248 113 113 / 0.15);
+  --desk-screen-bg: #0a0e16;
+  --desk-pill-bg: rgb(14 19 30 / 0.84);
   --desk-pill-ink: #f1f5f9;
 }
 
@@ -111,14 +111,18 @@
   padding: 14px;
   margin: auto;
   border: 1px solid var(--desk-border);
-  border-radius: 16px;
-  box-shadow: 0 20px 64px rgb(0 0 0 / 0.24);
+  border-radius: var(--radius-xl);
+  background: var(--glass-modal);
+  backdrop-filter: blur(28px) saturate(170%);
+  -webkit-backdrop-filter: blur(28px) saturate(170%);
+  box-shadow: var(--glass-highlight), var(--shadow-lg);
   overflow: auto;
 }
 
 .computer.computer-modal::backdrop {
-  background: rgb(15 23 42 / 0.45);
-  backdrop-filter: blur(4px);
+  background: rgb(15 23 42 / 0.38);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 
 .computer-stage {
@@ -493,12 +497,14 @@
   overflow: auto;
   box-sizing: border-box;
   width: min(380px, 100%);
-  border-radius: 14px;
-  background: var(--desk-bg);
+  border-radius: var(--radius-lg);
+  background: var(--glass-bg-strong);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
   color: var(--desk-ink);
   border: 1px solid var(--desk-border);
   padding: 12px;
-  box-shadow: 0 14px 40px rgb(0 0 0 / 0.18);
+  box-shadow: var(--glass-highlight), var(--shadow-md);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -601,8 +607,8 @@
 
 .computer .desk-sky .sky-primary:hover:not(:disabled),
 .computer .desk-primary:hover:not(:disabled) {
-  filter: brightness(0.94);
-  background: var(--desk-accent);
+  background: color-mix(in srgb, var(--desk-accent) 88%, #ffffff);
+  box-shadow: var(--shadow-sm);
 }
 
 .computer .desk-sky .sky-step {
@@ -816,8 +822,8 @@ button.capability.computer-card:not(.compact) {
 }
 
 .computer .desk-kb-send:hover:not(:disabled) {
-  background: var(--desk-accent);
-  filter: brightness(0.94);
+  background: color-mix(in srgb, var(--desk-accent) 88%, #ffffff);
+  box-shadow: var(--shadow-sm);
 }
 
 .computer .desk-kb-keys {

@@ -1,11 +1,13 @@
 .file-head, .file-preview header, .file-actions, .file-confirm, .file-head button, .file-actions button,
 .file-link, .stored-files p[role=status] { display: flex; align-items: center; gap: 8px; }
 .stored-files {
-  background: var(--lib-card, var(--base));
-  border: 1px solid var(--lib-card-border, var(--line));
-  border-radius: 20px;
+  background: var(--lib-card, var(--glass-bg-strong));
+  backdrop-filter: var(--glass-blur-sm);
+  -webkit-backdrop-filter: var(--glass-blur-sm);
+  border: 1px solid var(--lib-card-border, var(--glass-edge));
+  border-radius: var(--radius-xl);
   padding: 16px 18px;
-  box-shadow: var(--lib-card-shadow, none);
+  box-shadow: var(--lib-card-shadow, var(--shadow-glass));
 }
 .file-head {
   justify-content: space-between;
@@ -19,54 +21,84 @@
   min-width: 0;
 }
 .file-head button {
-  background: var(--lib-btn-bg, #141414);
-  color: var(--lib-btn-fg, #ffffff);
+  background: var(--lib-btn-bg, var(--brand));
+  color: var(--lib-btn-fg, var(--on-brand));
   padding: 7px 14px;
-  border-radius: 20px;
+  border-radius: var(--radius-pill);
   min-height: 36px;
-  font-size: 0.92rem;
+  font-size: 0.9rem;
   font-weight: 600;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.12);
-  transition: opacity 0.15s ease, transform 0.15s ease;
+  box-shadow: var(--shadow-sm);
 }
 .file-head button:hover:not(:disabled) {
-  opacity: 0.88;
-  transform: translateY(-1px);
+  background: color-mix(in srgb, var(--lib-btn-bg, var(--brand)) 86%, var(--accent));
+  box-shadow: var(--shadow-md);
 }
 .file-link, .file-actions button, .file-confirm button {
-  background: var(--hover); color: var(--ink); padding: 9px 14px; border-radius: 22px; min-height: 40px; font-weight: 550;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-edge);
+  color: var(--ink);
+  padding: 9px 15px;
+  border-radius: var(--radius-pill);
+  min-height: 40px;
+  font-weight: 550;
+}
+.file-link:hover, .file-actions button:hover:not(.file-primary):not(.file-delete), .file-confirm button:hover:not(.file-primary) {
+  background: var(--hover);
 }
 .file-link { margin: 5px 0; }
 .file-name { flex: 1; display: grid; min-width: 0; line-height: 1.5; gap: 2px; text-align: start; }
-.file-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.02rem; font-weight: 600; }
+.file-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1rem; font-weight: 600; }
 .file-name small, .stored-files p { font-size: .88rem; color: var(--mut); }
 .file-shared-pill {
   display: inline-block;
-  margin-left: 6px;
-  padding: 1px 7px;
-  border-radius: 999px;
+  margin-inline-start: 6px;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
   font-size: 0.76rem;
   font-weight: 600;
-  background: var(--lib-mint-soft, #e9f8f3);
-  color: var(--lib-mint, #169c78);
+  background: var(--lib-mint-soft, rgb(4 120 87 / 0.10));
+  color: var(--lib-mint, #047857);
 }
-.stored-files .lib-entry { gap: 12px; padding: 10px 10px; border-radius: 14px; }
-.stored-files .lib-entry + .lib-entry { border-top: 1px solid var(--chat-edge); border-radius: 12px; margin-top: 2px; }
-.stored-files .lib-entry:hover { background: var(--lib-soft, var(--paper)); }
+.stored-files .lib-entry { gap: 12px; padding: 10px 10px; border-radius: var(--radius-md); }
+.stored-files .lib-entry + .lib-entry { border-top: 1px solid var(--line); border-radius: var(--radius-sm); margin-top: 2px; }
+.stored-files .lib-entry:hover { background: var(--lib-soft, var(--hover)); }
 .stored-files .lib-entry > svg { color: var(--mut); opacity: 0.7; }
-dialog.file-preview { width: min(590px, calc(100vw - 28px)); border-radius: 22px; }
+dialog.file-preview { width: min(590px, calc(100vw - 28px)); border-radius: var(--radius-xl); }
 .file-preview .dialog { padding: clamp(16px, 3vw, 24px); }
 .file-preview header { gap: 12px; }
-.file-symbol { flex: none; display: grid; place-items: center; border-radius: 13px; width: 42px; height: 42px; background: var(--lib-soft, var(--hover)); color: var(--lib-hue, var(--ink)); }
-.file-page { border: 1px solid var(--lib-card-border, var(--line)); background: var(--paper); border-radius: 14px; overflow: auto; max-height: 51dvh; }
-.file-page pre { font: inherit; font-size: 1.04rem; line-height: 1.85; margin: 0; padding: clamp(15px, 3vw, 24px); overflow-wrap: anywhere; white-space: pre-wrap; text-align: start; }
+.file-symbol {
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-md);
+  width: 42px;
+  height: 42px;
+  background: var(--lib-soft, var(--hover));
+  border: 1px solid var(--glass-edge);
+  color: var(--lib-hue, var(--ink));
+}
+.file-page {
+  border: 1px solid var(--glass-edge);
+  background: var(--glass-bg);
+  border-radius: var(--radius-md);
+  overflow: auto;
+  max-height: 51dvh;
+}
+.file-page pre { font: inherit; font-size: 1rem; line-height: 1.8; margin: 0; padding: clamp(15px, 3vw, 24px); overflow-wrap: anywhere; white-space: pre-wrap; text-align: start; }
 .file-page img { display: block; max-width: 100%; max-height: 50dvh; margin: auto; object-fit: contain; }
 .file-confirm, .file-actions { justify-content: flex-end; flex-wrap: wrap; margin-top: 18px; }
 .file-confirm p { width: 100%; margin: 0 0 8px; color: var(--ink); }
-.file-preview .file-primary { background: var(--lib-btn-bg, #141414); color: var(--lib-btn-fg, #ffffff); }
-.file-preview .file-delete { background: none; color: var(--mut); margin-right: auto; padding: 8px; }
-.file-preview .file-delete:hover { color: #ce4242; }
-.file-preview button:hover { opacity: .88; }
+.file-preview .file-primary {
+  background: var(--lib-btn-bg, var(--brand));
+  border-color: transparent;
+  color: var(--lib-btn-fg, var(--on-brand));
+}
+.file-preview .file-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--lib-btn-bg, var(--brand)) 86%, var(--accent));
+}
+.file-preview .file-delete { background: none; border-color: transparent; color: var(--mut); margin-inline-end: auto; padding: 8px; }
+.file-preview .file-delete:hover { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
 @media (max-width: 740px) {
   .stored-files { padding: 14px; border-radius: 18px; }
 

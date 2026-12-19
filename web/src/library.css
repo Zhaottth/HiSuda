@@ -1,21 +1,22 @@
 .list-search .icon[aria-pressed="true"] {
-  background: var(--hover);
+  background: var(--highlight);
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--glass-edge));
   color: var(--ink);
 }
 .library {
-  /* 背景氛围跟随主搭档主题色 --bot-hue，主操作按钮统一纯黑 */
-  --lib-hue: var(--bot-hue, var(--ink));
-  --lib-soft: color-mix(in srgb, var(--lib-hue) 12%, var(--base));
-  --lib-soft-strong: color-mix(in srgb, var(--lib-hue) 20%, var(--base));
-  --lib-btn-bg: #141414;
-  --lib-btn-fg: #ffffff;
-  --lib-mint: #169c78;
-  --lib-mint-soft: #e9f8f3;
-  --lib-amber: #b4690e;
-  --lib-amber-soft: #fef4e6;
-  --lib-card: var(--base);
-  --lib-card-border: color-mix(in srgb, var(--lib-hue) 12%, var(--line));
-  --lib-card-shadow: 0 6px 22px rgba(18, 20, 24, 0.045);
+  /* 背景氛围跟随主搭档主题色 --bot-hue，与全站轻科技玻璃体系对齐 */
+  --lib-hue: var(--bot-hue, var(--accent));
+  --lib-soft: color-mix(in srgb, var(--lib-hue) 12%, var(--glass-bg));
+  --lib-soft-strong: color-mix(in srgb, var(--lib-hue) 20%, var(--glass-bg));
+  --lib-btn-bg: var(--brand);
+  --lib-btn-fg: var(--on-brand);
+  --lib-mint: #047857;
+  --lib-mint-soft: rgb(4 120 87 / 0.10);
+  --lib-amber: #a14b06;
+  --lib-amber-soft: rgb(217 119 6 / 0.12);
+  --lib-card: var(--glass-bg-strong);
+  --lib-card-border: var(--glass-edge);
+  --lib-card-shadow: var(--glass-highlight), var(--shadow-glass);
   min-width: 0;
   min-height: 0;
   display: grid;
@@ -24,29 +25,34 @@
   padding: clamp(18px, 4vw, 48px) clamp(20px, 4vw, 64px) 0;
   align-items: center;
   gap: 16px;
-  background: linear-gradient(180deg, color-mix(in srgb, var(--lib-hue) 11%, var(--base)) 0%, var(--base) 200px);
+  background:
+    radial-gradient(84% 40% at 50% 0%, color-mix(in srgb, var(--lib-hue) 11%, transparent), transparent 74%),
+    linear-gradient(180deg, color-mix(in srgb, var(--lib-hue) 6%, var(--chat-canvas)) 0%, var(--chat-canvas) 240px);
 }
 :root[data-theme="dark"] .library {
-  --lib-hue: var(--bot-hue, var(--ink));
-  --lib-soft: color-mix(in srgb, var(--lib-hue) 18%, var(--base));
-  --lib-soft-strong: color-mix(in srgb, var(--lib-hue) 26%, var(--base));
-  --lib-btn-bg: var(--ink);
-  --lib-btn-fg: var(--base);
-  --lib-mint: #45d1a6;
-  --lib-mint-soft: rgba(69, 209, 166, 0.15);
-  --lib-amber: #f5b041;
-  --lib-amber-soft: rgba(245, 176, 65, 0.15);
-  --lib-card: var(--chat-surface);
-  --lib-card-border: rgba(255, 255, 255, 0.09);
-  --lib-card-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
-  background: linear-gradient(180deg, color-mix(in srgb, var(--lib-hue) 12%, var(--base)) 0%, var(--base) 190px);
+  --lib-hue: var(--bot-hue, var(--accent));
+  --lib-soft: color-mix(in srgb, var(--lib-hue) 18%, var(--glass-bg));
+  --lib-soft-strong: color-mix(in srgb, var(--lib-hue) 26%, var(--glass-bg));
+  --lib-btn-bg: var(--brand);
+  --lib-btn-fg: var(--on-brand);
+  --lib-mint: #34d399;
+  --lib-mint-soft: rgb(52 211 153 / 0.16);
+  --lib-amber: #fbbf24;
+  --lib-amber-soft: rgb(251 191 36 / 0.16);
+  --lib-card: var(--glass-bg-strong);
+  --lib-card-border: var(--glass-edge);
+  --lib-card-shadow: var(--glass-highlight), var(--shadow-glass);
+  background:
+    radial-gradient(84% 40% at 50% 0%, color-mix(in srgb, var(--lib-hue) 14%, transparent), transparent 74%),
+    linear-gradient(180deg, color-mix(in srgb, var(--lib-hue) 8%, var(--chat-canvas)) 0%, var(--chat-canvas) 230px);
 }
 .lib-head {
   display: contents;
 }
 .lib-head h1 {
-  font-size: clamp(1.4rem, 2.1vw, 2rem);
-  font-weight: 650;
+  font-size: clamp(1.4rem, 2.1vw, 1.9rem);
+  font-weight: 700;
+  letter-spacing: -0.02em;
   margin: 0;
   grid-area: 1/1;
   outline: none;
@@ -70,15 +76,14 @@
   color: var(--lib-btn-fg);
   padding: 0 18px;
   gap: 6px;
-  border-radius: 24px;
+  border-radius: var(--radius-pill);
   height: 42px;
   font-weight: 600;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
-  transition: transform 0.16s ease, opacity 0.16s ease;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), var(--shadow-sm);
 }
 .lib-add:hover:not(:disabled) {
-  transform: translateY(-1px);
-  opacity: 0.88;
+  background: color-mix(in srgb, var(--lib-btn-bg) 86%, var(--accent));
+  box-shadow: var(--shadow-md);
 }
 .lib-tools .icon,
 .lib-return.icon {
@@ -89,17 +94,18 @@
   min-width: 0;
   gap: 10px;
   border: 1px solid var(--lib-card-border);
-  background: color-mix(in srgb, var(--lib-card) 88%, transparent);
+  background: var(--glass-bg-strong);
+  backdrop-filter: var(--glass-blur-sm);
+  -webkit-backdrop-filter: var(--glass-blur-sm);
   padding: 0 16px;
-  border-radius: 28px;
+  border-radius: var(--radius-pill);
   min-height: 42px;
   color: var(--mut);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.035);
-  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+  box-shadow: var(--glass-highlight), var(--shadow-sm);
 }
 .lib-search:focus-within {
-  border-color: var(--lib-hue);
-  box-shadow: 0 0 0 3px var(--lib-soft);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--glass-edge));
+  box-shadow: var(--glass-highlight), 0 0 0 3px var(--accent-soft);
 }
 .lib-search input {
   min-width: 0;
@@ -108,7 +114,7 @@
   outline: none;
   border: 0;
   color: var(--ink);
-  font-size: 16px;
+  font-size: 15px;
 }
 .lib-filters {
   grid-area: 2/1/3/-1;
@@ -123,12 +129,12 @@
 }
 .lib-filters button {
   color: var(--mut);
-  padding: 0 16px;
+  padding: 0 15px;
   min-width: max-content;
-  border-radius: 20px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
   min-height: 36px;
-  font-size: 0.98rem;
-  transition: background 0.15s ease, color 0.15s ease;
+  font-size: 0.95rem;
 }
 .lib-views button {
   display: grid;
@@ -137,13 +143,15 @@
   padding: 0;
 }
 .lib-filters button:hover {
-  background: var(--lib-soft);
+  background: var(--glass-bg);
   color: var(--ink);
 }
 .lib-filters button[aria-pressed="true"] {
-  background: var(--lib-soft);
+  background: var(--glass-bg-strong);
+  border-color: var(--glass-edge);
+  box-shadow: var(--glass-highlight), var(--shadow-sm);
   color: var(--ink);
-  font-weight: 650;
+  font-weight: 620;
 }
 .lib-scroll {
   min-height: 0;
@@ -154,19 +162,21 @@
   padding: 4px 2px 24px;
 }
 .lib-scroll h2 {
-  font-size: 1.08rem;
+  font-size: 1.06rem;
   font-weight: 650;
   margin: 0;
   letter-spacing: -0.01em;
 }
 .lib-scroll section + section {
-  margin-top: 18px;
+  margin-top: 16px;
 }
-/* 账户文件与本页资料采用独立轻卡片，视觉清晰分层 */
+/* 账户文件与本页资料采用独立毛玻璃卡片 */
 .lib-section {
   background: var(--lib-card);
+  backdrop-filter: var(--glass-blur-sm);
+  -webkit-backdrop-filter: var(--glass-blur-sm);
   border: 1px solid var(--lib-card-border);
-  border-radius: 20px;
+  border-radius: var(--radius-xl);
   padding: 16px 18px;
   box-shadow: var(--lib-card-shadow);
 }
@@ -333,19 +343,20 @@
   padding: 26px 18px;
   min-height: 164px;
   color: var(--mut);
-  background: linear-gradient(180deg, color-mix(in srgb, var(--lib-soft) 45%, var(--lib-card)), var(--paper));
-  border: 1.5px dashed color-mix(in srgb, var(--lib-hue) 24%, var(--lib-card-border));
-  border-radius: 16px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--lib-soft) 45%, var(--glass-bg)), var(--glass-bg));
+  border: 1.5px dashed color-mix(in srgb, var(--lib-hue) 26%, var(--glass-edge));
+  border-radius: var(--radius-lg);
 }
 .lib-empty-icon {
   width: 52px;
   height: 52px;
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   display: grid;
   place-items: center;
-  background: var(--lib-card);
+  background: var(--glass-bg-strong);
   color: var(--lib-hue);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06), inset 0 0 0 1px var(--lib-card-border);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-highlight), var(--shadow-sm);
   margin-bottom: 2px;
 }
 .lib-empty b {
@@ -364,19 +375,18 @@
   background: var(--lib-btn-bg);
   color: var(--lib-btn-fg);
   padding: 9px 22px;
-  border-radius: 22px;
+  border-radius: var(--radius-pill);
   font-weight: 600;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
-  transition: opacity 0.15s ease, transform 0.15s ease;
+  box-shadow: var(--shadow-sm);
 }
 .lib-empty button:hover:not(:disabled) {
-  opacity: 0.88;
-  transform: translateY(-1px);
+  background: color-mix(in srgb, var(--lib-btn-bg) 86%, var(--accent));
+  box-shadow: var(--shadow-md);
 }
 /* 资料空间弹窗卡片化选项与说明区 */
 .library dialog {
-  border-radius: 22px;
-  box-shadow: 0 22px 60px rgba(18, 20, 26, 0.2), 0 0 0 1px var(--lib-card-border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-lg);
 }
 .library .dialog {
   padding: 22px 22px 20px;
@@ -384,7 +394,7 @@
 .library .dialog h2 {
   min-width: 0;
   overflow-wrap: anywhere;
-  font-size: 1.2rem;
+  font-size: 1.18rem;
   font-weight: 650;
 }
 .lib-choices {
@@ -397,16 +407,16 @@
   align-items: center;
   gap: 13px;
   padding: 13px 14px;
-  border-radius: 16px;
-  background: var(--paper);
-  border: 1px solid var(--lib-card-border);
+  border-radius: var(--radius-lg);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-highlight);
   text-align: start;
-  transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
 }
 .lib-choice:hover:not(:disabled) {
   background: var(--lib-soft);
   border-color: color-mix(in srgb, var(--lib-hue) 34%, transparent);
-  transform: translateY(-1px);
+  box-shadow: var(--glass-highlight), var(--shadow-sm);
 }
 .lib-choice-icon {
   width: 40px;

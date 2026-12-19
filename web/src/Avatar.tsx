@@ -302,11 +302,24 @@ export function Avatar({
 }
 
 function ink(background: string) {
-  const [r, g, b] = [1, 3, 5].map((i) => {
-    const c = parseInt(background.slice(i, i + 2), 16) / 255;
-    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  });
-  return r * 0.2126 + g * 0.7152 + b * 0.0722 > 0.179 ? "#000000" : "#ffffff";
+  return background === botColors.柠檬黄 || background === darkGraphite ? "#161a23" : "#ffffff";
+}
+
+// Keep the avatar untouched. Only tone the brightest gradient stop down for
+// white text; darker stops preserve at least the same contrast.
+function chatFill(hue: string, foreground: string) {
+  if (foreground !== "#ffffff") return hue;
+  const rgb = [1, 3, 5].map((i) => parseInt(hue.slice(i, i + 2), 16));
+  for (let amount = 100; amount >= 0; amount--) {
+    const channels = rgb.map((c) => Math.round(c * amount / 100));
+    const [r, g, b] = channels.map((channel) => {
+      const c = channel / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    // 4.57:1 at the brightest stop, with headroom above the 4.5:1 target.
+    if (r * 0.2126 + g * 0.7152 + b * 0.0722 <= 0.18) return `rgb(${channels.join(" ")})`;
+  }
+  return "#000000";
 }
 function botHue(bot: Look, dark: boolean) {
   return dark && bot.color === "石墨黑" ? darkGraphite : bodyColor(bot.shape, bot.color);
@@ -314,7 +327,8 @@ function botHue(bot: Look, dark: boolean) {
 export type Look = { shape: Shape; color?: BotColor; photo?: string };
 export function botAccent(bot: Look, dark: boolean) {
   const hue = botHue(bot, dark);
-  return { "--bot-hue": hue, "--bot-on-hue": ink(hue) } as CSSProperties;
+  const foreground = ink(hue);
+  return { "--bot-hue": hue, "--bot-on-hue": foreground, "--bot-fill": chatFill(hue, foreground) } as CSSProperties;
 }
 
 const edge = 192;
